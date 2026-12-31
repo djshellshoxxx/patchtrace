@@ -197,3 +197,13 @@ class SideData:
             return {k: tuple(v) for k, v in sorted(acc.items())}
         return self.cached('name_index', build)
 
+    def with_body(self, h1: int) -> tuple[int, ...]:
+        """The functions with this masked body, ascending: a function and its look-alikes."""
+        def build() -> dict[int, tuple[int, ...]]:
+            acc: dict[int, list[int]] = {}
+            for fid, key in enumerate(self.h1):
+                if key is not None:
+                    acc.setdefault(key, []).append(fid)
+            return {key: tuple(fids) for key, fids in acc.items()}
+        return self.cached('body_index', build).get(h1, ())
+

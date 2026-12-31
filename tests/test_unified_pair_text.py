@@ -793,6 +793,12 @@ def test_a_name_that_one_build_does_not_have_tells_no_two_callees_apart(publish,
         assert more == others == [] and channel.notes == (pair_text.NOT_AT_A_LINE.format(classes='1 callee'),)
 
 
+def only_newer(at):
+    """One more function beside another one: the place between two pairs then does not pair the other one with the
+    function that stands there now (`P18`), and nothing says that the two could be one that was edited."""
+    return function(at, [('mov_ri', 'EDX', 0x52), ('push', 'RBX'), ('pop', 'RBX'), ('ret',)], name='only_newer')
+
+
 def callees_of(vm, name='stay'):
     """What the facts say of the callees at the entry of the function."""
     return [(d.old, d.new) for d in facts_of(vm, name).deltas if d.channel == 'C4']
@@ -858,7 +864,7 @@ def test_the_address_of_a_function_replaced_at_its_place_is_marked_and_both_are_
     """A callback is what its address stands for in each build, whether the function also calls it or not."""
     before, after, *names = REPLACED[replaced]
     items = takes(*[('call', 0x1a00)] * called)
-    vm, source = publish(items, items, old_more=(before, HANDLER), new_more=(after, HANDLER))
+    vm, source = publish(items, items, old_more=(before, HANDLER), new_more=(after, only_newer(0x1a60), HANDLER))
     assert callees_of(vm) == [tuple(f'0x1a00 ; {name}' for name in names)] * called
     channel = source(vm, row_named(vm, 'stay')).disassembly
     assert marked(channel.pair) == [
@@ -867,6 +873,19 @@ def test_the_address_of_a_function_replaced_at_its_place_is_marked_and_both_are_
 
 
 HANDLER = function(0x1a80, [('mov_ri', 'EDX', 0x77), ('ret',)], name='install')
+
+
+@pytest.mark.parametrize('named', [True, False], ids=['names', 'no-names'])
+def test_a_function_that_may_be_an_edited_one_is_marked_by_its_names_alone(publish, named):
+    """It stands alone between two pairs in both builds: a tentative row, so the facts list no changed callee."""
+    before, after = (legacy(), signed()) if named else (nameless(legacy), nameless(signed))
+    vm, source = publish(takes(('call', 0x1a00)), takes(('call', 0x1a00)),
+                         old_more=(before, HANDLER), new_more=(after, HANDLER))
+    assert callees_of(vm) == []
+    channel = source(vm, row_named(vm, 'stay')).disassembly
+    assert marked(channel.pair) == [[tuple(f'{text} ; {name}' for name in ('check_legacy', 'check_signature'))]
+                                    for text in (callback(), 'CALL 0x180001a00') if named]
+    assert channel.notes == (() if named else (pair_text.NOT_CONFIRMED.format(count=2), pair_text.NOT_SHOWN_EQUAL))
 
 
 @pytest.mark.parametrize('names', [('older',), ('newer',), ()], ids=['older-name', 'newer-name', 'no-name'])
@@ -1025,7 +1044,7 @@ def through(*callees, more=()):
 def test_a_call_through_one_slot_that_the_facts_list_with_two_callees_is_marked(publish, old, new, build):
     """The text names the slot and not what is called, so both sides read the same."""
     vm, source = publish([('ret',)], [('ret',)], old_more=(build(legacy, 0x1a00), through(old)),
-                         new_more=(build(signed, 0x1a20), through(new)))
+                         new_more=(build(signed, 0x1a20), only_newer(0x1a60), through(new)))
     words = [f'0x{value:x}' if isinstance(value, int) else value or 'indirect call' for value in (old, new)]
     assert callees_of(vm, 'through') == [tuple(words)]
     names = {'0x1a00': 'check_legacy', '0x1a20': 'check_signature'} if build is not nameless else {}
@@ -1227,7 +1246,8 @@ def test_a_listed_callee_of_a_site_with_several_callees_is_counted_and_not_named
     """Which of its callees the facts mean at this line is not known."""
     old, new = (two_callees([('call', 0x1a00), ('mov_ri', 'EAX', value), ('ret',)]) for value in (1, 2))
     keep = function(0x1a00, [('mov_ri', 'EDX', 0x77), ('ret',)], name='log_it')
-    vm, source = publish([('ret',)], [('ret',)], old_more=(keep, legacy(0x1a10), old), new_more=(keep, signed(0x1a10), new))
+    vm, source = publish([('ret',)], [('ret',)], old_more=(keep, legacy(0x1a10), old),
+                         new_more=(keep, signed(0x1a10), only_newer(0x1a60), new))
     assert callees_of(vm, 'twice') == [('0x1a10 ; check_legacy', '0x1a10 ; check_signature')]
     channel = source(vm, row_named(vm, 'twice')).disassembly
     assert marked(channel.pair) == [[('MOV EAX,0x1', 'MOV EAX,0x2')]]
@@ -1261,7 +1281,7 @@ def test_a_listed_callee_is_counted_when_only_another_call_of_that_address_is_ma
         log = function(0x1a20, [('mov_ri', 'EDX', 0x77), ('ret',)], name='log_it')
         old = [('call', 0x1a00), ('push', 'RSI'), ('call', 0x1a00), ('pop', 'RSI'), ('ret',)]
         code, rows = (old, [*old[:2], ('call', 0x1a20), *old[3:]]), [MOVED_CALL]
-        more = {'old_more': (nameless(legacy), log), 'new_more': (nameless(signed), log)}
+        more = {'old_more': (nameless(legacy), log), 'new_more': (nameless(signed), only_newer(0x1a10), log)}
     channel = pane_of(publish, *code, **more)
     assert marked(channel.pair) == rows
     assert channel.notes == (pair_text.NOT_AT_A_LINE.format(classes='1 callee'),)

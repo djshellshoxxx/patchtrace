@@ -79,6 +79,7 @@ def test_the_rule_versions_changed_by_the_fct_audit_move_the_result_key():
     # C2 5 (the cases of a switch, and a jump that only changed its length), datamap 6 (the parts of a function,
     # its .pdata range, and the cases of a switch in look-alikes)
     # C2 5 / C4 3 / C5 2 (a delta names the strings and targets that its instruction text cannot tell apart)
+    # C2 5 (a call that is still made is not called removed or added), C4 3 (open callees)
     assert (channels['C1'], channels['C2'], channels['datamap'], channels['align']) == (2, 5, 6, 2)
     assert (channels['C4'], channels['C5']) == (3, 2)
     # R8 / R3-PC01 (2026-11-18, ported from PR #144): canon 2 keeps literal types; COS-PSEUDO/1 3 also needs EH-EQ;

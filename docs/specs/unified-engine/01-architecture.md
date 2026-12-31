@@ -55,6 +55,7 @@ Without E1 (no Ghidra configured, or extraction failed) the pipeline still runs 
 | `ladder/engine.py` | ladder driver to fixpoint, uniqueness gates, provenance | passes, propagate, groups | S2 |
 | `ladder/propagate.py` | neighbour cascade, call-site implied matches with votes/conflicts, thunk-target | ir.reader | S2 |
 | `ladder/groups.py` | N:M duplicate and ICF alias groups | ir.reader | S2 |
+| `ladder/lookalikes.py` | what look-alikes call: which crosswise pairs are refused (04 s5, `ladder/8`) | state | S2 |
 | `ladder/blocking.py` | candidate generation for 60k images (size/token/MinHash buckets) | ir.reader | S5 |
 | `ladder/residual.py` | P16 reference vectors, P17 BB votes, P18 layout gaps, P19 assignment with rejection | blocking, assign | S5 |
 | `ladder/assign.py` | pure-Python LAP (Jonker-Volgenant style) with reject cost, bucket cap L-24 | stdlib | S5 |

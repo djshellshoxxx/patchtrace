@@ -74,6 +74,14 @@ class Told:
     def undecided(self, t, u, _voter):
         return (t, u) in self.unknown
 
+    def stands_for(self, t, u):
+        return [(t, u)]
+
+    def names_tell_apart(self, _t, _u, _voter):
+        return False
+
+    unpaired_look_alikes = has_row = names_tell_apart
+
 
 @pytest.mark.parametrize('mapped,undecided,only', [
     ({(0x1200, 0x1300)}, {(0x1200, 0x1200), (0x1400, 0x1200)}, []),

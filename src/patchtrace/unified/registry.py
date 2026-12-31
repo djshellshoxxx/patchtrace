@@ -202,6 +202,15 @@ PASSES: tuple[PassSpec, ...] = (
 # its length, class `layout-only` (COMP-6); one at the end of a block only when nothing else explains the row.
 # C2 5 / C4 3 / C5 2 (2026-12-30, COMP-2): the text of the deltas changes as well: a `string` delta names both strings, and
 # a delta whose two sides would read the same says what tells them apart.
+# C4 3 (2026-12-30, 05 s7 "Open callees"): a callee with only a tentative, candidate or contested row, or a look-alike
+# that nobody paired, is not known: no changed callee, and never equal. Version 2 claimed one in untouched callers.
+# C2 5 (2026-12-30, 05 s7 "Calls"): a call that is still made is no removed and no added call wherever it stands now, two
+# calls that the alignment laid side by side are a changed callee only when both callees are left over in C4, and a call
+# through an import thunk names the callee as C4 does, so a changed one is listed once and C4 anchors it.
+# datamap 6 (2026-12-30, 05 s2.7 rule 5): a jump of a look-alike into itself is known by the instruction
+# that it reaches. Version 5 compared its distance with the byte count: a jump to a block behind padding was
+# unknown, which kept wrappers of different imports from being proven and hid a call that was switched between
+# them, and a call of another function between the blocks could count as a jump into itself.
 CHANNEL_VERSIONS: tuple[tuple[str, int], ...] = (
     ('C0', 1), ('C1', 2), ('C2', 5), ('C3', 1), ('C4', 3), ('C4n', 1), ('C5', 2), ('C5t', 1), ('C6', 1),
     ('C8', 1),

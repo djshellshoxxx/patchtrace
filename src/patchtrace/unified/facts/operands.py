@@ -24,7 +24,7 @@ from ..ir.reader import StringRow
 from ..ir.records import MAX_TEXT
 from .align import Alignment, family
 from .datamap import CONFLICT, MAPPED, STRING, UNMAPPED, TargetMap, Voter, string_sha
-from .fnview import FnView
+from .fnview import Call, FnView
 
 TEXT_LIMIT = 120
 NOTE = ' ; '                        # between an instruction text and what its operand stands for
@@ -164,14 +164,15 @@ def holds_effect(view: FnView, block: int) -> bool:
     return any(view.insns[i].flags & F_CALL or is_store(view.insns[i]) for i in view.block_kept[block])
 
 
+def callee_of(call: Call) -> CallTarget:
+    if call.rva is not None:
+        return CallTarget('fn', call.rva)
+    return CallTarget('imp', call.key) if call.key is not None else CallTarget('ind', None)
+
+
 def call_target(view: FnView, index: int) -> CallTarget | None:
     rows = view.calls_at.get(view.insns[index].rva, ())
-    if not rows:
-        return None
-    first = rows[0]
-    if first.rva is not None:
-        return CallTarget('fn', first.rva)
-    return CallTarget('imp', first.key) if first.key is not None else CallTarget('ind', None)
+    return callee_of(rows[0]) if rows else None
 
 
 def landing(view: FnView, rva: int) -> int | None:
@@ -332,7 +333,8 @@ def _address_delta(state: str, context: str, old: FnView, new: FnView, i: int, j
             strings=tuple(None if r is None else r.prefix for r in rows), shas=tuple(None if r is None else r.sha for r in rows)),
             string_notes(*rows)))
     elif context == 'function':
-        out.deltas.append(_delta('callee', old, new, i, j, DeltaInfo(tokens=(_function_token(x), _function_token(y))),
+        out.deltas.append(_delta('callee', old, new, i, j, DeltaInfo(tokens=(_callee_token(old, i, x),
+                                                                              _callee_token(new, j, y))),
                                  target_notes(targets, 'fn', x, y) if alike else (None, None)))
     elif context == 'code':
         out.deltas.append(_delta('cfg', old, new, i, j))
@@ -341,7 +343,12 @@ def _address_delta(state: str, context: str, old: FnView, new: FnView, i: int, j
                                  target_notes(targets, 'data', x, y) if alike else (None, None)))
 
 
-def _function_token(value: object) -> CallTarget:
+def _callee_token(view: FnView, index: int, value: object) -> CallTarget:
+    """The identity of the called function as C4 names it: Ghidra's reference of a call through an import thunk names
+    the import, its call record the thunk. Without a resolved call record the operand says what is meant."""
+    target = call_target(view, index)
+    if target is not None and target.kind != 'ind':
+        return target
     return CallTarget('imp', value) if isinstance(value, str) else CallTarget('fn', value)
 
 

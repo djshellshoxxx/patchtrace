@@ -105,6 +105,12 @@ def users(rows):
     return [found for name, found in rows.items() if name.startswith('user')]
 
 
+def made_pair(kind):
+    """What B became for the ladder when all its callers call A now: these calls make the pair (B, A), unless the
+    imports that the two name say which of them is which (04 s5)."""
+    return 'imp_B' if kind == 'imp' else f'{kind}_A'
+
+
 CASES = {'unread': {}, 'one-unread': {'A': (0, 1, 0, 1)}, 'shorter': {'A': (0, 1, 0), 'B': (0, 1, 0, 1)},
          'other-order': {'A': (0, 1, 0, 1), 'B': (1, 0, 0, 1)}, 'equal': {'A': (0, 1, 0, 1), 'B': (0, 1, 0, 1)}}
 
@@ -116,7 +122,7 @@ def test_a_switch_does_not_hide_that_two_look_alikes_are_two_functions(judged, o
     """All callers of B call A in the newer build. They agree with each other, and the data moved, so the bytes
     do not say that both functions stand where they stood. The import, the text or the readers of the object do."""
     rows = judged(image(kind, 'B' * count, orders), image(kind, 'A' * count, orders, data=0x24))
-    assert rows[f'{kind}_B'][0] == f'{kind}_A'       # the pair that these calls make
+    assert rows[f'{kind}_B'][0] == made_pair(kind)
     assert len(users(rows)) == count and not any(map(hidden, users(rows)))
 
 
@@ -163,7 +169,7 @@ def test_nor_does_anything_else_that_is_not_known(judged, unknown, kind):
         if change is not None:
             change(built[0])
     rows = judged(old, new)
-    assert rows[f'{kind}_B'][0] == f'{kind}_A'
+    assert rows[f'{kind}_B'][0] == made_pair(kind)
     assert len(users(rows)) == 2 and not any(map(hidden, users(rows)))
 
 
@@ -276,20 +282,20 @@ def test_a_call_that_went_to_another_dispatcher_is_shown_and_no_other_one(judged
 
 def test_two_dispatchers_that_stayed_are_not_paired_crosswise(judged):
     """The same without other callers: `other` alone says where A went, so `same` has no confirmed counterpart
-    for the two. Each of them is then shown with itself (05 s2.2), as without a `switch` in them."""
+    for the two. It gets no claim and no proof, as without a `switch` in them."""
     rows = judged(callers({'A': (0, 1), 'B': (0, 1)}, {'other': 'AA', 'same': 'AB'}),
                   callers({'A': (0, 1), 'B': (1, 0)}, {'other': 'AB', 'same': 'AB'}))
     assert callee_deltas(rows['other']) == [('0x1000', '0x1040')]
-    assert [[text.split()[0] for text in delta] for delta in callee_deltas(rows['same'])] \
-        == [['0x1000', '0x1000'], ['0x1040', '0x1040']]
+    assert not callee_deltas(rows['same']) and not hidden(rows['same'])
 
 
 @pytest.mark.parametrize('second', [(0, 1), (1, 0)], ids=['equal', 'other'])
 def test_nor_are_two_that_moved_and_that_nobody_else_calls(judged, second):
-    """That A and the moved B have other cases is no sign that A may be the moved B."""
+    """Whether A and B are the two that stand elsewhere now is not known, whatever their cases say, so the caller
+    is neither unchanged nor listed with other callees."""
     orders = {'A': (0, 1), 'B': second}
     rows = judged(callers(orders, {'user': 'AB'}), callers(orders, {'user': 'AB'}, moved=0x100, apart=0x20))
-    assert callee_deltas(rows['user']) == [('0x1000', '0x1100'), ('0x1040', '0x1140')]
+    assert not callee_deltas(rows['user']) and not hidden(rows['user'])
 
 
 def test_a_callee_that_stayed_is_paired_with_itself_first(judged):

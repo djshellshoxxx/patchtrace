@@ -6,8 +6,9 @@ only the shapes the S3 tests need. Basic blocks are derived the way Ghidra's sim
 these shapes (a call does not end a block; a direct branch, a return, a computed jump and a tail call do). Nothing
 here executes a binary, so a result built from it is a synthetic unit test, never live evidence.
 
-A function is a list of items: `('label', name)` or an instruction tuple (see `ENCODERS`). Branch targets are
-labels of the same function; `sym` maps names to RVAs for functions (call targets) and globals.
+A function is a list of items: `('label', name)`, `('gap', n)` for n bytes that are no part of it (padding
+between two blocks, or another function) or an instruction tuple (see `ENCODERS`). Branch targets are labels
+of the same function; `sym` maps names to RVAs for functions (call targets) and globals.
 """
 from __future__ import annotations
 
@@ -194,6 +195,13 @@ def e_call(rva, r, name):
                  'CALL', CALL_FLOW, f'CALL {_va(target)}', call=(target, None, 'call'))
 
 
+def e_call_thunk(rva, r, name, key):
+    """A direct call of an import thunk: Ghidra's reference names the import, its call record the thunk."""
+    insn = e_call(rva, r, name)
+    insn['ops'][0][3][0][1] = 'ext:' + key
+    return insn
+
+
 def e_tail_call(rva, r, name):
     target = r(name)
     return _insn(b'\xe9' + _rel32(target, rva + 5), 'ff00000000', _branch_op(target, 'UNCONDITIONAL_CALL', 5),
@@ -214,9 +222,19 @@ def e_jmp_iat(rva, r, slot, key):
                  COMPUTED_JUMP, f'JMP qword ptr [{_va(slot)}]', call=(None, key, 'jump'), terminal=True)
 
 
-def e_call_reg(rva, r, reg):
+def e_call_reg(rva, r, reg, key=None):
+    """`key`: the import that the register holds, when Ghidra could tell."""
     return _insn(bytes((0xFF, 0xD0 | R64[reg])), 'fff8', [[OPT_REG, '0007', [['reg', reg]], []]], 'CALL',
-                 COMPUTED_CALL, f'CALL {reg}', call=(None, None, 'call'))
+                 COMPUTED_CALL, f'CALL {reg}', call=(None, key, 'call'))
+
+
+def e_load_iat(rva, r, reg, slot, key):
+    """MOV reg64, qword ptr [import slot]: the address of an import, which nothing calls here."""
+    slot = r(slot)
+    raw = bytes((0x48, 0x8B, 0x05 | R64[reg] << 3)) + _rel32(slot, rva + 7)
+    return _insn(raw, 'f8ffc700000000', [[OPT_REG, '00003800000000', [['reg', reg]], []],
+                                         [OPT_ADDR_DATA, '000000ffffffff', [['addr', slot]], [['READ', 'ext:' + key]]]],
+                 'MOV', FALL, f'MOV {reg},qword ptr [{_va(slot)}]')
 
 
 def e_switch_jmp(rva, r, reg, labels):
@@ -451,8 +469,8 @@ ENCODERS = {
     'and_ri': e_and_ri,
     'sub_rsp': e_sub_rsp, 'add_rsp': e_add_rsp, 'test_rr': e_test_rr, 'xor_rr': e_xor_rr, 'nop': e_nop,
     'int3': e_int3, 'ret': e_ret, 'jcc': e_jcc, 'jcc_near': e_jcc_near, 'jmp': e_jmp, 'jmp_near': e_jmp_near,
-    'call': e_call, 'tail_call': e_tail_call,
-    'call_iat': e_call_iat, 'jmp_iat': e_jmp_iat, 'call_reg': e_call_reg, 'switch_jmp': e_switch_jmp,
+    'call': e_call, 'call_thunk': e_call_thunk, 'tail_call': e_tail_call,
+    'call_iat': e_call_iat, 'load_iat': e_load_iat, 'jmp_iat': e_jmp_iat, 'call_reg': e_call_reg, 'switch_jmp': e_switch_jmp,
     'load_g': e_load_g, 'store_g': e_store_g, 'lea_g': e_lea_g, 'load_m': e_load_m, 'store_m': e_store_m,
     'load_s': e_load_s, 'store_s': e_store_s, 'load_s64': e_load_s64, 'store_s64': e_store_s64, 'load_tab': e_load_tab, 'setcc': e_setcc, 'cmov': e_cmov,
     'push': e_push, 'pop': e_pop, 'inc': e_inc, 'mov_rr64': e_mov_rr64, 'lea_rsp': e_lea_rsp, 'lea_m': e_lea_m,
@@ -483,12 +501,17 @@ def assemble(rva: int, items: list, sym: dict[str, int]) -> tuple[list[dict], di
     for item in items:
         if item[0] == 'label':
             labels[item[1]] = cursor
+        elif item[0] == 'gap':
+            cursor += item[1]
         else:
             cursor += len(ENCODERS[item[0]](cursor, Resolver({}, sym, True), *item[1:])['raw'])
     out, cursor = [], rva
     resolver = Resolver(labels, sym, False)
     for item in items:
         if item[0] == 'label':
+            continue
+        if item[0] == 'gap':
+            cursor += item[1]
             continue
         encoded = ENCODERS[item[0]](cursor, resolver, *item[1:])
         encoded['rva'] = cursor
@@ -541,8 +564,12 @@ def function(rva: int, items: list, *, name: str = 'f', sym: dict[str, int] | No
     raw = b''.join(i['raw'] for i in instructions)
     insns, calls, strings, offset = [], [], [], 0
     own = {insn['rva'] for insn in instructions}
+    ranges: list[list[int]] = [[rva, 0]]
     for insn in instructions:
         length = len(insn['raw'])
+        if insn['rva'] != sum(ranges[-1]):
+            ranges.append([insn['rva'], 0])
+        ranges[-1][1] += length
         insns.append([offset, length, insn['mnem'], insn['imask'], insn['ops'], insn['flow']])
         offset += length
         if 'call' in insn:
@@ -553,7 +580,7 @@ def function(rva: int, items: list, *, name: str = 'f', sym: dict[str, int] | No
         if insn.get('string') is not None:
             text = insn['string']
             strings.append([insn['rva'], hashlib.sha256(text.encode('utf-8')).hexdigest(), len(text), text[:64]])
-    return {'type': 'fn', 'rva': rva, 'ranges': [[rva, len(raw)]], 'name': name, 'name_src': name_src,
+    return {'type': 'fn', 'rva': rva, 'ranges': ranges, 'name': name, 'name_src': name_src,
             'aliases': list(aliases), 'kind': kind, 'thunk_target': thunk_target, 'import': imp, 'lib': False,
             'raw': raw.hex(), 'truncated': False, 'blocks': blocks if blocks is not None else _blocks(rva, instructions),
             'insns': insns, 'calls': calls, 'strings': strings, 'text': [i['text'] for i in instructions]}
@@ -636,9 +663,10 @@ class Run:
 
 def run_facts(tmp_path: Path, old: list[dict], new: list[dict], *, matches=(), identical: bool = False,
               sections=DATA_SECTIONS, tentative: tuple = (), old_eh: dict | None = None, new_eh: dict | None = None,
-              bindiff: dict | None = None, names: tuple | None = None, limits=None, decompiled=None):
+              bindiff: dict | None = None, names: tuple | None = None, limits=None, decompiled=None, rows=None):
     """Build both images, match functions by name (tier A rows; `tentative` names get a tier-B row that maps nothing),
-    collect the evidence and judge every pair. `decompiled` is the S3b side -> rva -> C text map."""
+    collect the evidence and judge every pair. `decompiled` is the S3b side -> rva -> C text map; `rows` are decided
+    rows to judge instead of the ones by name."""
     from patchtrace.unified import keys
     from patchtrace.unified.addressing import AddressMap, PeLayout
     from patchtrace.unified.facts import verdict
@@ -648,8 +676,9 @@ def run_facts(tmp_path: Path, old: list[dict], new: list[dict], *, matches=(), i
     limits = limits or DEFAULT_LIMITS
     older, newer = build_pair(tmp_path, old, new, old_eh=old_eh, new_eh=new_eh)
     by_new = {f['name']: f['rva'] for f in new}
-    rows = [decided(f['rva'], by_new[f['name']], tier='B' if f['name'] in tentative else 'A')
-            for f in old if f['name'] in by_new and (names is None or f['name'] in names)]
+    if rows is None:
+        rows = [decided(f['rva'], by_new[f['name']], tier='B' if f['name'] in tentative else 'A')
+                for f in old if f['name'] in by_new and (names is None or f['name'] in names)]
     layout = PeLayout(image_base=BASE, size_of_image=SIZE)
     sides = IrSides(older, newer, older_sections=tuple(sections), newer_sections=tuple(sections), identical=identical)
     context = FactsContext.build(older_sha256=OLD_SHA, newer_sha256=NEW_SHA, addr=AddressMap(layout, layout),

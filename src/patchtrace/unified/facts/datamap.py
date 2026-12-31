@@ -55,7 +55,7 @@ from copy import copy
 from typing import NamedTuple
 
 from ..ir import schema
-from ..ir.features import F_COMPUTED, F_JUMP
+from ..ir.features import F_COMPUTED, F_JUMP, F_NOP
 from ..ir.ins import Insn
 from ..ir.operands import VK_ADDRESS
 from ..ir.reader import BlockRow, IrReader, RefRow
@@ -293,6 +293,14 @@ def _changed_places(switched: Mapping[Voter, Set[Voter]]) -> set[int]:
     return found
 
 
+class _Told(NamedTuple):
+    """The look-alikes of one masked body, told apart by what they refer to (`TargetMap._refers_to`)."""
+    olds: Set[frozenset]                    # what they refer to in the older image
+    news: Set[frozenset]
+    pairs: dict[frozenset, Voter]           # the identified ones: exactly one in each image refers to this
+    in_order: bool                          # those stand in the same order in both images
+
+
 class TargetMap:
     def __init__(self, older: IrReader, newer: IrReader, pairs: Iterable[tuple[int, int]], *,
                  older_sections: Sequence[Section] = (), newer_sections: Sequence[Section] = (),
@@ -319,14 +327,18 @@ class TargetMap:
         self._unsupported: Set[Voter] = frozenset()             # no votes prove them (`_check_look_alikes`)
         self._uncalled: Set[Voter] = frozenset()                # only other look-alikes call them
         self._claims: set[Voter] = set()                        # what callers call instead of one of them
+        self._went: dict[Voter, set[Voter]] = defaultdict(set)  # call from one look-alike to another -> its callers
         self._same_code_cache: dict[Voter, bool] = {}
         self._cases_read: dict[tuple[str, int], tuple[Leads, Places | None]] = {}
         self._cases_cache: dict[Voter, tuple[frozenset[Voter], str]] = {}
         self._leads_cache: dict[tuple[str, int], tuple[Leads, Places]] = {}
         self._followers: dict[Voter, set[Voter]] = {}           # look-alike pair -> its matched callers
         self._names_cache: dict[tuple[str, int], dict[tuple[int, int], str]] = {}
+        self._places: dict[tuple[str, int], dict[int, int]] = {}
         self._bodies: dict[str, dict[int, list[int]]] = {}
-        self._named_by: dict[tuple[str, int | None], set[frozenset]] = {}
+        self._named_by: dict[tuple[str, int | None], dict[frozenset, list[int]]] = {}
+        self._referred: dict[tuple[str, int], frozenset] = {}
+        self._told: dict[int, _Told] = {}
         self._derived = {} if identical else self._look_alikes(call_pairs or {})
         self._resting = {pair: anchor for pair, anchor in self._derived.items() if anchor is not None}
         self._use(_Votes(limits.l40_data_pairs, limits.l40_votes_kept))
@@ -686,8 +698,10 @@ class TargetMap:
         return UNMAPPED if state == STRING else state            # two texts, or one that was edited
 
     def _code_state(self, old: Places, new: Places, a: int, b: int) -> str:
-        if old.sizes == new.sizes and self.same_place(old, new, a, b):
-            return MAPPED
+        place = self._place_inside('older', old.entry, a), self._place_inside('newer', new.entry, b)
+        if place[0] == place[1] if any(p is not None for p in place) else (
+                old.sizes == new.sizes and self.same_place(old, new, a, b)):
+            return MAPPED                                        # the same place inside both functions
         if (a, b) in self._different:
             return CONFLICT                                      # they call two different functions
         return self.function_state(a, b, (old.entry, new.entry), checking=True)
@@ -699,7 +713,26 @@ class TargetMap:
             return (a, b) == (old.entry, new.entry)
         return old.inside(a) and new.inside(b) and old.at(a) == new.at(b)
 
-    # What a look-alike calls or prints by name says which one it is, without any address or vote.
+    def _place_inside(self, side: str, rva: int, target: int) -> int | None:
+        """The instruction of the function at `rva` that a jump to `target` reaches: its number, padding not
+        counted, -1 for the entry, None when it is no instruction of this function. Two functions with equal
+        `h1` have the same instructions in the same order, but not always at the same distances, and other
+        functions can stand between their blocks."""
+        if self.is_entry(side, target):
+            return -1 if target == rva else None                 # it calls itself, or another function
+        fid = self._function(side, rva)
+        if (side, fid) not in self._places:
+            instructions = (self.older if side == 'older' else self.newer).instructions(fid)
+            self.budget.tick(len(instructions))
+            places, number = {}, 0
+            for insn in instructions:
+                places[insn.rva] = number
+                number += not insn.flags & F_NOP
+            self._places[(side, fid)] = {at: place for at, place in places.items() if place < number}
+        return self._places[(side, fid)].get(target)
+
+    # What a look-alike calls or prints by name says which one it is, without any address or vote. For a call
+    # from one look-alike to another, but for no state or proof, so do the functions that it calls.
 
     def _same_code(self, t: int, u: int) -> bool:
         """Two copies of the same code with the same references: a call of either does the same."""
@@ -745,18 +778,110 @@ class TargetMap:
         return (frozenset(old.items()) in self._names_of_look_alikes('newer', h1)
                 or frozenset(new.items()) in self._names_of_look_alikes('older', h1))
 
-    def _names_of_look_alikes(self, side: str, h1: int | None) -> set[frozenset]:
-        """What the functions of one image with this masked body name, without repeats."""
+    def names_tell_apart(self, t: int, u: int, voter: Voter | None) -> bool:
+        """Whether what two look-alikes refer to says that a call that went from t to u reaches another
+        function now. One of them at least must be identified: exactly one look-alike of each image refers to
+        what it does. So must the other one, unless it was added or removed: no look-alike of the opposite
+        image refers to what it does. But the images are the same when nobody touched the call and the
+        look-alikes were edited instead. This therefore decides only
+        * when the identified look-alikes stand in the same order in both images, and t and u not at the same
+          place among their look-alikes; where one of the two was added or removed, the other callers must not
+          say otherwise;
+        * or, when both are identified, when the other callers say so.
+        They say so when more of them agree with what is identified than went from t to u like this call."""
+        if not self._same_h1(t, u):
+            return False
+        fo, fn = self._function('older', t), self._function('newer', u)
+        old, new = self._refers_to('older', fo), self._refers_to('newer', fn)
+        if not old or not new or old == new:
+            return False
+        h1 = self.older.functions.get('h1', fo)
+        told = self._told_by_names(h1)
+        moved = told.in_order and (bisect_left(self._look_alikes_of('older', h1), fo)
+                                   != bisect_left(self._look_alikes_of('newer', h1), fn))
+        kept, came = told.pairs.get(old), told.pairs.get(new)          # what t became, and what u was
+        if kept and came:
+            return moved or self._more_went({kept, came}, {(t, u), (came[0], kept[1])}, voter) > 0
+        if not moved or not kept and (not came or old in told.news) or not came and new in told.olds:
+            return False
+        return self._more_went({kept or came}, {(t, u)}, voter) >= 0
+
+    def _remember_call(self, t: int, u: int, caller: Voter) -> None:
+        if caller not in self._derived:
+            for pair in self.stands_for(t, u):
+                if self._same_h1(*pair):
+                    self._went[pair].add(caller)
+
+    def _more_went(self, pairs: Set[Voter], others: Set[Voter], voter: Voter | None) -> int:
+        """How many more callers went between the functions of one of `pairs` than of `others`, without
+        `voter`."""
+        agree, against = (set().union(*(self._went.get(pair, ()) for pair in ways))
+                          for ways in (pairs, others))
+        return len(agree - {voter}) - len(against - {voter})
+
+    def _refers_to(self, side: str, fid: int) -> frozenset:
+        """What tells a function from its look-alikes, by operand: the imports and the strings that it names
+        and the functions that it calls (`_known_as`). What is not known is left out, and so are its data:
+        which of them belong together rests on votes, and rule 5 has the say about those."""
+        found = self._referred.get((side, fid))
+        if found is None:
+            reader = self.older if side == 'older' else self.newer
+            own, refs = reader.functions.rva[fid], reader.refs(fid)
+            self.budget.tick(1 + len(refs))
+            names: dict[tuple[int, int], object] = dict(self._names(side, fid))
+            for ref in refs:
+                if ref.kind == 'code' and ref.target not in (None, own) and self.is_entry(side, ref.target):
+                    names[(ref.ord, ref.opi)] = self._known_as(side, ref.target)
+            found = frozenset(item for item in names.items() if item[1] is not None)
+            self._referred[(side, fid)] = found
+        return found
+
+    def _known_as(self, side: str, rva: int) -> object:
+        """What both images know a function by, or what it jumps to: its import key; else its matched row,
+        unless that is a look-alike pair that is not proven; else its masked code. That is less than a match,
+        but two functions with different code are not the same one."""
+        for _ in range(MAX_THUNK_DEPTH + 1):
+            key, target = self.import_key(side, rva), self.thunk_target(side, rva)
+            if key is not None:
+                return key
+            if target is None:
+                break
+            rva = target
+        row = (rva, self.pair_old.get(rva)) if side == 'older' else (self.pair_new.get(rva), rva)
+        if None not in row and not self._not_known(row, True):
+            return row
+        fid, table = self._function(side, rva), (self.older if side == 'older' else self.newer).functions
+        return None if fid is None else table.get('h1', fid)
+
+    def _told_by_names(self, h1: int) -> _Told:
+        if h1 not in self._told:
+            olds, news = sides = defaultdict(list), defaultdict(list)
+            for side, reader, found in zip(('older', 'newer'), (self.older, self.newer), sides, strict=True):
+                for fid in self._look_alikes_of(side, h1):
+                    found[self._refers_to(side, fid)].append(reader.functions.rva[fid])
+            pairs = {key: (rvas[0], news[key][0]) for key, rvas in olds.items()
+                     if key and len(rvas) == 1 and len(news.get(key, ())) == 1}
+            moved = [u for _t, u in sorted(pairs.values())]
+            self._told[h1] = _Told(olds.keys(), news.keys(), pairs, moved == sorted(moved))
+        return self._told[h1]
+
+    def _names_of_look_alikes(self, side: str, h1: int | None) -> dict[frozenset, list[int]]:
+        """What the functions of one image with this masked body name -> these functions in address order."""
         if (side, h1) not in self._named_by:
-            if side not in self._bodies:
-                table = (self.older if side == 'older' else self.newer).functions
-                self.budget.tick(table.n)
-                bodies = self._bodies[side] = defaultdict(list)
-                for fid in range(table.n):
-                    bodies[table.get('h1', fid)].append(fid)
-            self._named_by[(side, h1)] = {frozenset(self._names(side, fid).items())
-                                          for fid in self._bodies[side].get(h1, ())}
+            named = self._named_by[(side, h1)] = defaultdict(list)
+            for fid in self._look_alikes_of(side, h1):
+                named[frozenset(self._names(side, fid).items())].append(fid)
         return self._named_by[(side, h1)]
+
+    def _look_alikes_of(self, side: str, h1: int | None) -> list[int]:
+        """The functions of one image with this masked body, in address order."""
+        if side not in self._bodies:
+            table = (self.older if side == 'older' else self.newer).functions
+            self.budget.tick(table.n)
+            bodies = self._bodies[side] = defaultdict(list)
+            for fid in range(table.n):
+                bodies[table.get('h1', fid)].append(fid)
+        return self._bodies[side].get(h1, [])
 
     def undecided(self, t: int, u: int, voter: Voter | None) -> bool:
         """Whether t became u is unknown to `voter`, neither equal nor changed: their matched pair is no
@@ -784,7 +909,11 @@ class TargetMap:
         return any(self._no_evidence((x, y), voter, checking) or self._same_h1(x, y) and any(
                        self._not_known(row, True) if checking else self._no_rival(row)
                        for row in self._rows(x, y))
-                   for x, y in [(t, u), *self._jump_to(t, u)])
+                   for x, y in self.stands_for(t, u))
+
+    def has_row(self, t: int, u: int, voter: Voter | None) -> bool:
+        """A matched row pairs the two, whatever it is worth, and it does not rest on a call of `voter` alone."""
+        return self.pair_old.get(t) == u and (voter is None or self._resting.get((t, u)) != voter)
 
     def _rows(self, t: int, u: int) -> set[Voter]:
         """The matched pairs of the two functions: one when they are a pair, none when neither has a row."""
@@ -801,6 +930,21 @@ class TargetMap:
                    for t in sorted(some_old) for u in sorted(some_new)) or any(
             self.undecided(t, u, voter) for t in sorted(olds - self.pair_old.keys())
             for u in sorted(news & {t, *self._partners('o', 'fn', t)}))
+
+    def stands_for(self, t: int, u: int) -> list[Voter]:
+        """The two functions, then what they jump to: a pure jump thunk stands for its target."""
+        return [(t, u), *self._jump_to(t, u)]
+
+    def unpaired_look_alikes(self, t: int, u: int, voter: Voter | None) -> bool:
+        """The same masked code, no matched row holds either of them, and nothing says that one of them is a
+        third function: one with the same bytes that stands where it stood, or that the other callers call."""
+        if not self._same_h1(t, u) or self._rows(t, u):
+            return False
+
+        def meant(x: int, y: int) -> bool:
+            return (x != y or self._in_place(x)) and self._meant(x, y, voter)
+        return meant(t, u) or not (any(meant(t, y) for y in sorted({t, *self._partners('o', 'fn', t)} - {u}))
+                                   or any(meant(x, u) for x in sorted({u, *self._partners('n', 'fn', u)} - {t})))
 
     def _same_h1(self, t: int, u: int) -> bool:
         fo, fn = self._function('older', t), self._function('newer', u)
@@ -839,8 +983,13 @@ class TargetMap:
         calls: dict[Voter, set[Voter]] = {}
         for o, n in sorted(self.pair_old.items()):
             budget.tick()
-            for cls, t, u in self._votes_of(o, n, calls if self._derived else None):
+            for cls, t, u in self._votes_of(o, n, calls):
                 self._votes.add(cls, t, u, (o, n))
+                if cls == 'fn':
+                    self._remember_call(t, u, (o, n))
+        for caller, targets in calls.items():
+            for t, u in targets:
+                self._remember_call(t, u, caller)
         self._weigh_callers(calls)
 
     def _votes_of(self, o: int, n: int,
