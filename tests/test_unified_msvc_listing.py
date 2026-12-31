@@ -234,6 +234,34 @@ def test_the_symbols_of_a_map_file():
     assert symbols == {'pick': 0x1040, 'other': 0x10a0, '__C_specific_handler': 0x10d0}    # `twice` names two functions
 
 
+def test_a_function_behind_the_link_table_of_incremental_links():
+    """The map file can name the jump of the table. The listing says how the function itself begins."""
+    image = {0x1005: b'\xe9' + (0x1040 - 0x100a).to_bytes(4, 'little'), 0x1040: b'\x48\x83\xec\x28\x83',
+             0x10a0: b'\x83\xf9\x02\x77\x17'}
+    read = listing.read_listing(BYTES_AND_PLACES + PLAIN % INSIDE)
+    symbols = {'pick': 0x1005, 'other': 0x10a0, 'elsewhere': 0x1005}
+    assert read.settled(symbols, lambda rva, size: image.get(rva, b'')[:size]) == {**symbols, 'pick': 0x1040}
+    # a function that begins with a jump itself stays where it is
+    jumps = listing.read_listing('tail PROC\n  00000\te9 00 00 00 00\t jmp\t pick\ntail ENDP\n')
+    assert jumps.settled({'tail': 0x1005}, lambda rva, size: image[rva][:size]) == {'tail': 0x1005}
+
+
+def test_the_text_of_one_function():
+    """What a reader of the log gets to see when a check fails."""
+    text = listing.text_of(BYTES_AND_PLACES + PLAIN % INSIDE, 'other')
+    assert text[0].startswith('other PROC') and 'cmp\t ecx, 2' in text and not any('g_state' in line for line in text)
+    assert not any(line[:1].isdigit() for line in text)
+    lines = listing.text_of(BYTES_AND_PLACES, 'pick')
+    assert '$pdata$pick DD imagerel $LN12' in lines and 'sub\t rsp, 40' in lines
+    assert listing.text_of(BYTES_AND_PLACES, 'pic') == []
+    assert 'incl\t%edx' in listing.text_of(CLANG, 'pick')
+    raw = listing.text_of(BYTES_AND_PLACES, 'pick', raw=True)
+    assert '  00028\tff e1\t\t jmp\t rcx' in raw and '\t00 00\t\t mov\t ecx, DWORD PTR $LN10@pick[rdx+rax*4]' in raw
+    before = listing.before_jumps(lines, 3)
+    assert before == ['mov\t ecx, DWORD PTR $LN10@pick[rdx+rax*4]', 'add\t rcx, rdx', 'jmp\t rcx']
+    assert listing.before_jumps(listing.text_of(CLANG, 'pick'), 2) == ['addq\t%rcx, %rax', 'jmpq\t*%rax']
+
+
 # --- the comparison ---------------------------------------------------------------------------------------------------
 
 TRUE = listing.Table(0x10bc, (0x10b7, 0x10b4, 0x10b7), (0x10b7, 0x10b4, 0x10b7), None)

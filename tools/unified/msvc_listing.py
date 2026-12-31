@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import NamedTuple
 
@@ -64,6 +64,7 @@ class Finding(NamedTuple):
 class _Function:
     name: str
     first: int | None = None                            # the offset of its first instruction
+    begins: str = ''                                    # the bytes of that, as hex; '' in a listing of clang
     labels: dict[str, int] = field(default_factory=dict)    # the offset; 0 for a label of clang, which the map has
     reads: list[str] = field(default_factory=list)      # the labels in the operands of its instructions, in order
 
@@ -80,6 +81,17 @@ class _Array:
 class Listing:
     functions: list[_Function] = field(default_factory=list)
     arrays: list[_Array] = field(default_factory=list)
+
+    def settled(self, symbols: Mapping[str, int], read: Callable[[int, int], bytes]) -> dict[str, int]:
+        """The symbols with the function in place of a jump to it: /INCREMENTAL calls every function through a table of
+        jumps. The listing shows whether the function begins with a jump itself."""
+        out = dict(symbols)
+        for function in self.functions:
+            rva = symbols.get(function.name)
+            code = read(rva, 5) if rva is not None and function.begins[:2] not in ('', 'e9') else b''
+            if len(code) == 5 and code[0] == 0xE9:
+                out[function.name] = rva + 5 + int.from_bytes(code[1:], 'little', signed=True)
+        return out
 
     def resolve(self, symbols: Mapping[str, int]) -> Tables:
         """The tables by function, with the RVAs that a map file gives (`read_map`)."""
@@ -195,7 +207,7 @@ class _Reader:
         if match := _CODE.match(line):
             self.here, text = int(match[1], 16), match[3] or ''
             if self.function is not None and self.function.first is None:
-                self.function.first = self.here
+                self.function.first, self.function.begins = self.here, match[2].replace(' ', '')
             self.place(self.here)
         elif match := _MORE.match(line):
             text = match[2] or ''
@@ -258,18 +270,29 @@ def judge(stored: Iterable[Stored], truth: Sequence[Table]) -> list[Finding]:
                     for table in left[max(spare, 0):]]
 
 
-def text_of(text: str, name: str) -> list[str]:
-    """The lines of a listing about one function without places and bytes: its code and the tables that carry its name."""
-    found, block, wanted = [], [], False
+def text_of(text: str, name: str, *, raw: bool = False) -> list[str]:
+    """The lines of a listing about one function: its code and the tables that carry its name. Places, bytes and
+    comments are left out, unless the lines are wanted as they are."""
+    found, block, wanted, inside = [], [], False, False
     for line in [*text.splitlines(), '_TEXT ENDS']:
         begins = re.match(r'^\S+\s+SEGMENT\b', line) or line.lstrip().startswith('.section')
         if begins or re.match(r'^\S+\s+ENDS\b', line):
             found += block if wanted else []
             block, wanted = [], False
             continue
-        code = _CODE.match(line)
-        line = (code[3] or '' if code else line).split(';')[0].split(' # ')[0].strip()
-        if line and not _MORE.match('\t' + line):
-            block.append(line)
+        # the instruction stands behind its last bytes, so on the second line when these need two
+        code, whole = _CODE.match(line), line
+        more = _MORE.match(line) if inside else None
+        inside = code is not None or more is not None
+        line = (code[3] or '' if code else more[2] or '' if more else line).split(';')[0].split(' # ')[0].strip()
+        if line:
+            block.append(whole if raw else line)
             wanted = wanted or re.search(rf'(?<![A-Za-z0-9_]){re.escape(name)}(?![A-Za-z0-9_])', line) is not None
     return found
+
+
+def before_jumps(lines: Sequence[str], count: int) -> list[str]:
+    """The `count` instructions that end with each jump through a register: how the code selects a case."""
+    code = [line for line in lines if not line.endswith(':')]
+    ends = [number + 1 for number, line in enumerate(code) if re.match(r'jmpq?\s+\*?%?r\w+$', line)]
+    return [line for end in ends for line in code[max(end - count, 0):end]]
