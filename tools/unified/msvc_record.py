@@ -10,6 +10,7 @@ import base64
 import binascii
 import gzip
 import hashlib
+import itertools
 import json
 import re
 import zlib
@@ -86,8 +87,11 @@ def unpack(log: str) -> tuple[str, dict[str, str]]:
 
 
 def write_files(log: Path, directory: Path) -> list[str]:
-    """Put the files of the record into `directory`. A file that is there already is an error."""
-    _name, files = unpack(log.read_text(encoding='utf-8', errors='replace'))
+    """Put the files of every record in the log into `directory`. A file that is there already is an error."""
+    text, files = log.read_text(encoding='utf-8', errors='replace'), {}
+    begins = [match.start() for match in _BEGIN.finditer(text)] or [0]
+    for begin, end in itertools.pairwise((*begins, len(text))):
+        files |= unpack(text[begin:end])[1]
     directory.mkdir(parents=True, exist_ok=True)
     for name, text in files.items():
         with open(directory / name, 'x', encoding='utf-8', newline='\n') as stream:

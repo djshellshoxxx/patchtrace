@@ -94,6 +94,14 @@ def test_files_are_written_into_the_directory_and_replace_nothing(tmp_path):
     assert (tmp_path / 'out' / 'pair_old.pe.json').read_text(encoding='utf-8') == FILES['pair_old.pe.json']
     with pytest.raises(FileExistsError):
         record.write_files(log, tmp_path / 'out')
+    # a log can have the records of several pairs, and none of them may be lost without a word
+    other = record.pack('other', {'other.json': '{}'})
+    log.write_text(f'{log.read_text(encoding="utf-8")}\nPASS M3\n{other}', encoding='utf-8')
+    assert len(record.write_files(log, tmp_path / 'both')) == 3
+    log.write_text(record.pack('pair', FILES) + other[:-20], encoding='utf-8')
+    with pytest.raises(ValueError):
+        record.write_files(log, tmp_path / 'none')
+    assert not (tmp_path / 'none').exists()
 
 
 # --- the parsed image -------------------------------------------------------------------------------------------------

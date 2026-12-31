@@ -337,7 +337,8 @@ def test_a_compiler_may_make_comparisons_of_every_switch(jump, wanted, unread, o
     truth = msvc_listing.read_listing(text).resolve({'sw_x': 0x1000})
     assert truth.tables == {} and truth.jumps == bool(jump)
     truth = truth._replace(unread=unread)
-    given = SimpleNamespace(label='cpp-o1-eha old', symbols={'sw_x': 0x1000}, listing=text, truth=truth, stored=dict)
+    given = SimpleNamespace(label='cpp-o1-eha old', symbols={'sw_x': 0x1000}, listing=text, truth=truth, stored=dict,
+                            code=msvc_expect.Code({'sw_x': 0x1000}, {'sw_x': ()}))
 
     def both(checks):
         tool.check_listing(checks, given.label, truth, text, 'sw_x', wanted=wanted)
@@ -358,8 +359,9 @@ def test_half_of_the_tables_are_read(states, ok):
 
     from tools.unified.msvc_listing import Stored, Table, Tables
     table, stored = Table(None, (1, 2), (1, 2), None), {'complete': ((1, 2), None), 'open': ((1, 2), 1)}
-    given = SimpleNamespace(label='c-o2 old', symbols={}, listing='', truth=Tables(
-        {0x1000 + at: (table,) for at in range(len(states))}, ()), stored=lambda: {
+    places = {f'sw_{at}': 0x1000 + at for at in range(len(states))}
+    given = SimpleNamespace(label='c-o2 old', symbols=places, code=msvc_expect.Code(places, dict.fromkeys(places, ())),
+                            listing='', truth=Tables(dict.fromkeys(places.values(), (table,)), ()), stored=lambda: {
             0x1000 + at: [Stored(0x1000 + at, (stored[state],) if state in stored else ())]
             for at, state in enumerate(states)})
     failures, lines = checked(lambda checks: tool.check_tables(checks, given, wanted=True))
@@ -367,16 +369,33 @@ def test_half_of_the_tables_are_read(states, ok):
     assert any(f'{states.count("complete")} of {len(states)} jump tables are read in full' in line for line in lines)
 
 
-@pytest.mark.parametrize('source, proved, failed', [
-    ('c', 'ac', False), ('c', 'bc', True), ('cpp', 'bc', False)])
-def test_a_function_with_a_table_has_a_proof(source, proved, failed):
+def test_a_table_of_a_function_that_the_listing_does_not_have():
+    """`__GSHandlerCheckCommon` of the C runtime has a jump table of 45 cases, and only its object file shows it. The
+    same claim in a function of the listing is wrong, because the listing shows that it has no such table."""
+    from types import SimpleNamespace
+
+    from tools.unified.msvc_listing import Stored, Tables
+    places = {'sw_x': 0x1000, '__GSHandlerCheckCommon': 0x2000}
+    given = SimpleNamespace(label='c-o1-cfg old', symbols=places, listing='', truth=Tables({}, ()),
+                            code=msvc_expect.Code(places, {'sw_x': ()}))
+    for rva, ok in ((0x2000, True), (0x1000, False)):
+        given.stored = lambda rva=rva: {rva: [Stored(rva, (((rva + 8, rva + 9), None),))]}
+        failures, lines = checked(lambda checks: tool.check_tables(checks, given, wanted=False))
+        assert [text[:2] for text in failures] == ([] if ok else ['M2'])
+        assert any('does not have' in line and '__GSHandlerCheckCommon' in line for line in lines) == ok
+
+
+@pytest.mark.parametrize('source, tables, proved, failed', [
+    ('c', 'a', 'ac', False), ('c', 'a', 'bc', True), ('cpp', 'a', 'bc', False),
+    ('c', '', 'bc', False)])                    # cl /O1 makes comparisons of every `switch`
+def test_a_function_with_a_table_has_a_proof(source, tables, proved, failed):
     """`b` is written as a `switch` too, but this compiler made no table of it: its proof says nothing about tables."""
     functions = [Function(name, source, 'same', table=name in 'ab') for name in 'abc']
     old = msvc_expect.Code({name: 0x1000 + 16 * at for at, name in enumerate('abc')}, {})
     new = old._replace(places={name: rva + 0x100 for name, rva in old.places.items()})
     rows = [row(old.places[name], new.places[name], *(() if name in proved else ('review', None))) for name in 'abc']
-    failures, _lines = checked(lambda checks: tool.check_rows(checks, 'x', functions, dll(old, ('a',)),
-                                                                    dll(new, ('a',)), rows))
+    failures, _lines = checked(lambda checks: tool.check_rows(checks, 'x', functions, dll(old, tables),
+                                                              dll(new, tables), rows))
     assert [('jump table' in text) for text in failures] == [True] * failed
 
 
@@ -444,6 +463,29 @@ def test_a_long_record_is_left_out_and_fails_nothing(size, printed, capsys):
     assert len(lines) == 1 and str(size) in lines[0] and ('left out' in lines[0]) != printed
 
 
+@pytest.mark.parametrize('asked, failed, recorded', [
+    ('c-o2', 'M4 c-o2: 0 of 2 unchanged functions', True), (None, 'M4 c-o2: 0 of 2 unchanged functions', False),
+    (None, 'M3 c-o2: none of 1 changed function is hidden', True), ('cpp-o1-eha', '', False),
+    (None, 'M3 c-o2-ilt: none of 1 changed function is hidden', False)])
+def test_a_wrong_proof_comes_with_its_record(monkeypatch, tmp_path, asked, failed, recorded):
+    """The DLLs of a hosted run cannot be had, and a wrong proof has to be looked at."""
+    from types import SimpleNamespace
+    made = []
+    for name in ('check_listing', 'check_places', 'check_forms', 'compare'):
+        monkeypatch.setattr(tool, name, lambda *_args, **_options: None)
+    monkeypatch.setattr(tool, 'check_tables', lambda *_args, **_options: {})
+    monkeypatch.setattr(tool, 'check_rows', lambda checks, *_args: failed and checks.check(failed, False) or [])
+    monkeypatch.setattr(tool, 'record', lambda _checks, pair, *_args: made.append(pair['name']))
+    given = dll(OLD)
+    given.label, given.side, given.ingest = 'c-o2 old', 'old', lambda: None
+    given.reader = SimpleNamespace(sha256='a' * 64)
+    given.ir = SimpleNamespace(manifest=SimpleNamespace(limits_hit=(), warnings=(), content_digest='d' * 64))
+    args = SimpleNamespace(record=asked, build=tmp_path, out=tmp_path, ghidra_dir=tmp_path)
+    pair = {'name': 'c-o2', 'source': 'c', 'forms': [], 'options': '/O2'}
+    checked(lambda checks: tool.check_pair(checks, pair, [SAME], given, given, args, tmp_path, {'pairs': {}}))
+    assert made == ['c-o2'] * recorded
+
+
 def test_missing_results_of_the_other_system_fail(tmp_path):
     """They are missing when the check broke off on the other system. That is a FAIL line and no traceback."""
     path = tmp_path / 'live-msvc-windows.json'
@@ -473,7 +515,7 @@ def test_the_workflow_checks_the_same_dlls_on_both_systems():
                                .split()[2:])
         assert args.build == Path(where).resolve() and args.out == Path('live-out').resolve()
         records.append(args.record)
-    # each log can hold one pair, so the two logs give one of either source
+    # each log holds one pair in any case, so the two logs give one of either source
     assert set(records) <= pairs and [record.partition('-')[0] for record in records] == ['c', 'cpp']
     assert args.other_results == Path('windows/live-out/live-msvc-windows.json')
     upload, = (step for step in steps['msvc-windows'] if 'upload-artifact' in step.get('uses', ''))

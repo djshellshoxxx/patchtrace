@@ -43,8 +43,9 @@ class Variant(NamedTuple):
 # and c in /EHsc says that such a function never throws. The forms do throw, so cl could leave out their cleanups.
 VARIANTS = (
     Variant('c-o2', 'c', ('/O2',), ('tables-in-code',), clang=('-O2',), clang_forms=('tables-in-data',)),
-    # /guard:cf turns the calls through pointers into calls through a dispatch slot
-    Variant('c-o1-cfg', 'c', ('/O1', '/guard:cf'), ('tables-in-code', 'guard-calls'), ('/guard:cf',),
+    # /guard:cf turns the calls through pointers into calls through a dispatch slot. cl makes comparisons of every
+    # `switch` for /O1 (19.52), so its pair has no table.
+    Variant('c-o1-cfg', 'c', ('/O1', '/guard:cf'), ('guard-calls',), ('/guard:cf',),
             ('-Oz', '-Xclang', '-cfguard'), ('tables-in-data', 'guard-calls')),
     # The tables lie in .rdata instead of behind the code. A cl that does not know the option warns and goes on.
     Variant('c-o2-rdata', 'c', ('/O2', '/guard:cf', '/jumptablerdata'), ('tables-in-data', 'guard-calls'),

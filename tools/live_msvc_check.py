@@ -9,19 +9,19 @@ them are extracted by the product's extractor in one Ghidra JVM, ingested and co
 FAIL, any FAIL exits 1; INFO lines never do. The results go to OUT/live-msvc-<os>.json.
   M1  the listing of the compiler could be read: its jump tables are the ones in the DLL, and it shows the filters,
       handlers and cleanups that hold a change
-  M2  every jump table that ingest calls complete is the one that this jump reads by the listing, and so are the
-      entries that it calls certain (SPEC-31 03 s12.10); half of the tables of a DLL are read in full, and an INFO
-      line names each other one
+  M2  in the functions of the listing, every jump table that ingest calls complete is the one that this jump reads by
+      the listing, and so are the entries that it calls certain (SPEC-31 03 s12.10); half of the tables of a DLL are
+      read in full, and an INFO line names each other one
   M3  no function in which something changed (tests/fixtures/unified/msvc/expected.json), and no filter, handler or
       cleanup with other code, has a proof or is shown as unchanged, and no such row joins two different functions;
       when the change is told by another word than the expected ones, an INFO line says so
-  M4  at least a quarter of the functions that only moved have a proof, in C one with a jump table among them; an INFO
-      line for each one that has none
+  M4  at least a quarter of the functions that only moved have a proof, in C one with a jump table among them if the
+      compiler made any; an INFO line for each one that has none
   M5  (with --other-results, the results of the other system for the SAME DLLs) equal content digests and rows
-  M6  (with --record) the record of the pair gives the same content again
+  M6  the record of a pair (the one of --record, and each one that fails M3) gives the same content again
   M7  the image has the form for which the pair was built (tools/unified/msvc_image.py)
-With --record the extractor records and the parsed PE tables of one pair are printed between two marks as text. --unpack
-turns such a text back into files, so that the pair can become a fixture although only the log of the job is there."""
+A record is the output of the extractor and the parsed PE tables of one pair, printed between two marks as text. --unpack
+turns the records of a log back into files, so that a pair can become a fixture although only the log is there."""
 from __future__ import annotations
 
 import argparse
@@ -222,8 +222,14 @@ def check_forms(checks: Checks, pair: Mapping, functions: Sequence[Function], dl
 
 
 def check_tables(checks: Checks, dll: Dll, *, wanted: bool) -> dict[str, int]:
+    """Only for the functions of the listing. The code of the C runtime has tables too, and no listing shows them."""
     names = {rva: name for name, rva in dll.symbols.items()}
+    listed = {dll.symbols[name] for name in dll.code.texts if name in dll.symbols}
     stored, count, wrong = dll.stored(), Counter(), []
+    if others := sorted(set(stored) - listed):
+        checks.info(f'M2 {dll.label}: the listing does not have these functions with a computed jump',
+                    ' '.join(names.get(rva, hex(rva)) for rva in others))
+        stored = {rva: jumps for rva, jumps in stored.items() if rva in listed}
     for rva in sorted(set(stored) | set(dll.truth.tables)):
         for finding in msvc_listing.judge(stored.get(rva, ()), dll.truth.tables.get(rva, ())):
             text = f'{names.get(rva, hex(rva))}: {finding.text}'
@@ -285,9 +291,10 @@ def check_rows(checks: Checks, pair: str, functions: Sequence[Function], old: Dl
     proved = [outcome for outcome in moved if outcome.state == 'proved']
     checks.check(f'M4 {pair}: {len(proved)} of {len(moved)} unchanged functions that moved have a proof',
                  msvc_expect.enough(moved), 'fewer than a quarter')
-    if any(function.source == 'c' and function.table for function in functions):
+    if any(function.source == 'c' and function.table for function in functions) and any(
+            dll.truth.tables for dll in (old, new)):
         # Without one, no changed `switch` can have a wrong proof, and M3 says nothing about them. The compiler makes no
-        # table of some forms (clang -Oz of sw_bytes_same), and a proof for these is none for a table.
+        # table of some forms (clang -Oz of sw_bytes_same, cl /O1 of all), and a proof for these is none for a table.
         tabled = [outcome.function.name for outcome in proved if all(
             dll.truth.tables.get(dll.symbols[outcome.function.name]) for dll in (old, new))]
         checks.check(f'M4 {pair}: {_count(len(tabled), "unchanged function")} with a jump table proved',
@@ -425,7 +432,8 @@ def check_pair(checks: Checks, pair: Mapping, functions: Sequence[Function], old
         'options': pair['options'], 'tables': tables, 'rows': {o.function.name: o.state for o in outcomes},
         'sides': {SIDES[dll.side]: {'artifact_sha256': dll.reader.sha256,
                                     'content_digest': dll.ir.manifest.content_digest} for dll in (old, new)}}
-    if args.record == name:
+    # What a wrong proof stands on is in no other line of the log, and the next run may have another compiler.
+    if args.record == name or any(text.startswith(f'M3 {name}: none of') for text in checks.failures):
         private = (args.build, args.out, work, Path.home(), ROOT, args.ghidra_dir)
         record(checks, pair, old, new, private, work / 'record')
     return outcomes
