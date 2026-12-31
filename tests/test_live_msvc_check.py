@@ -231,3 +231,42 @@ def test_the_results_of_two_systems():
         checks = Checks(lambda _line: None)
         tool.check_other(checks, results('d' * 64, 'proved'), other)
         assert bool(checks.failures) != ok
+
+
+# --- the workflow -----------------------------------------------------------------------------------------------------
+
+def test_the_workflow_checks_the_same_dlls_on_both_systems():
+    yaml = pytest.importorskip('yaml')
+    document = yaml.safe_load((ROOT / '.github' / 'workflows' / 'live-unified.yml').read_text(encoding='utf-8'))
+    steps = {name: document['jobs'][name]['steps'] for name in ('windows', 'linux')}
+    commands = {name: [step['run'] for step in found if 'msvc' in step.get('run', '')] for name, found in steps.items()}
+    build, check = commands['windows']
+    again, = commands['linux']
+    assert build == 'python tools/unified/msvc_build.py --compiler cl --out fx/msvc'
+    pairs = {variant.name for variant in msvc_build.VARIANTS}
+    records = []
+    for command, where in ((check, 'fx/msvc'), (again, 'windows/fx/msvc')):
+        assert command.startswith('python tools/live_msvc_check.py ')
+        args = tool.parse_args(command.replace('"$env:GHIDRA_INSTALL_DIR"', 'g').replace('"$GHIDRA_INSTALL_DIR"', 'g')
+                               .split()[2:])
+        assert args.build == Path(where).resolve() and args.out == Path('live-out').resolve()
+        records.append(args.record)
+    # each log can hold one pair, so the two logs give one of either source
+    assert set(records) <= pairs and [record.partition('-')[0] for record in records] == ['c', 'cpp']
+    assert args.other_results == Path('windows/live-out/live-msvc-windows.json')
+    upload, = (step for step in steps['windows'] if 'upload-artifact' in step.get('uses', ''))
+    assert {'fx/*.dll', 'fx/msvc/*.dll', 'fx/msvc/*.map', 'fx/msvc/*.lst', 'fx/msvc/build.json', 'live-out/*.json'} == set(
+        upload['with']['path'].split())
+
+
+def test_the_workflow_runs_when_the_code_that_it_checks_changes():
+    yaml = pytest.importorskip('yaml')
+    document = yaml.safe_load((ROOT / '.github' / 'workflows' / 'live-unified.yml').read_text(encoding='utf-8'))
+    events = document.get('on', document.get(True))
+    assert events['push']['paths'] == events['pull_request']['paths']
+    listed = set(events['push']['paths'])
+    assert listed >= {f'src/patchtrace/unified/{part}/**' for part in ('extract', 'ir', 'facts', 'fusion', 'ladder')}
+    assert listed >= {'src/patchtrace/unified/compute.py', 'src/patchtrace/unified/registry.py',
+                      'tools/live_msvc_check.py', 'tools/unified/msvc_*.py', 'tests/fixtures/unified/**'}
+    # a pattern without a file would never start the workflow
+    assert all(list(ROOT.glob(pattern)) for pattern in listed)

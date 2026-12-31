@@ -3,9 +3,9 @@ on:
   workflow_dispatch:
   push:
     branches: [main, 'codex/**']
-    paths: ['src/patchtrace/unified/extract/**', 'src/patchtrace/unified/ir/**', 'src/patchtrace/backend.py', 'src/patchtrace/jobs.py', 'tools/live_unified_check.py', 'tests/fixtures/old.c', 'tests/fixtures/new.c', 'tests/fixtures/unified/**', '.github/workflows/live-unified.yml']
+    paths: ['src/patchtrace/unified/extract/**', 'src/patchtrace/unified/ir/**', 'src/patchtrace/unified/facts/**', 'src/patchtrace/unified/fusion/**', 'src/patchtrace/unified/ladder/**', 'src/patchtrace/unified/compute.py', 'src/patchtrace/unified/registry.py', 'src/patchtrace/backend.py', 'src/patchtrace/jobs.py', 'tools/live_unified_check.py', 'tools/live_msvc_check.py', 'tools/unified/msvc_*.py', 'tests/fixtures/old.c', 'tests/fixtures/new.c', 'tests/fixtures/unified/**', '.github/workflows/live-unified.yml']
   pull_request:
-    paths: ['src/patchtrace/unified/extract/**', 'src/patchtrace/unified/ir/**', 'src/patchtrace/backend.py', 'src/patchtrace/jobs.py', 'tools/live_unified_check.py', 'tests/fixtures/old.c', 'tests/fixtures/new.c', 'tests/fixtures/unified/**', '.github/workflows/live-unified.yml']
+    paths: ['src/patchtrace/unified/extract/**', 'src/patchtrace/unified/ir/**', 'src/patchtrace/unified/facts/**', 'src/patchtrace/unified/fusion/**', 'src/patchtrace/unified/ladder/**', 'src/patchtrace/unified/compute.py', 'src/patchtrace/unified/registry.py', 'src/patchtrace/backend.py', 'src/patchtrace/jobs.py', 'tools/live_unified_check.py', 'tools/live_msvc_check.py', 'tools/unified/msvc_*.py', 'tests/fixtures/old.c', 'tests/fixtures/new.c', 'tests/fixtures/unified/**', '.github/workflows/live-unified.yml']
 permissions:
   contents: read
 env:
@@ -55,6 +55,14 @@ jobs:
       - name: Live extraction, probe pair
         run: python tools/live_unified_check.py --old fx/probe_old.dll --new fx/probe_new.dll --ghidra-dir "$env:GHIDRA_INSTALL_DIR" --out live-out --tag probe-pair
         shell: pwsh
+      # The forms of switch and exception tables that only cl makes, checked against its own listings. The log holds the
+      # records of one pair as text (tools/live_msvc_check.py --unpack).
+      - name: Build the fixture pairs of the compiler check with MSVC
+        run: python tools/unified/msvc_build.py --compiler cl --out fx/msvc
+        shell: pwsh
+      - name: Jump tables, exception tables and proofs on the output of cl
+        run: python tools/live_msvc_check.py --build fx/msvc --ghidra-dir "$env:GHIDRA_INSTALL_DIR" --out live-out --record c-o2
+        shell: pwsh
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
@@ -62,6 +70,10 @@ jobs:
           if-no-files-found: ignore
           path: |
             fx/*.dll
+            fx/msvc/*.dll
+            fx/msvc/*.map
+            fx/msvc/*.lst
+            fx/msvc/build.json
             live-out/*.json
   linux:
     needs: windows
@@ -103,6 +115,8 @@ jobs:
         run: python tools/live_unified_check.py --old windows/fx/ci_old.dll --new windows/fx/ci_new.dll --ghidra-dir "$GHIDRA_INSTALL_DIR" --out live-out --tag ci-pair --other-results windows/live-out/live-unified-ci-pair-windows.json
       - name: Live extraction on the Windows-built DLLs, probe pair
         run: python tools/live_unified_check.py --old windows/fx/probe_old.dll --new windows/fx/probe_new.dll --ghidra-dir "$GHIDRA_INSTALL_DIR" --out live-out --tag probe-pair --other-results windows/live-out/live-unified-probe-pair-windows.json
+      - name: Jump tables, exception tables and proofs on the Windows-built DLLs of cl
+        run: python tools/live_msvc_check.py --build windows/fx/msvc --ghidra-dir "$GHIDRA_INSTALL_DIR" --out live-out --record cpp-o2-fh4 --other-results windows/live-out/live-msvc-windows.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
