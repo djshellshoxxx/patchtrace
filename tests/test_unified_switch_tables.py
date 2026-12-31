@@ -23,7 +23,7 @@ from patchtrace.unified.ir.reader import IrReader
 from patchtrace.unified.ir.records import Block, FnRec, RawInsn, RawOp, check_instruction_layout, parse_fn
 from patchtrace.unified.limits import DEFAULT_LIMITS, UnifiedError
 from patchtrace.unified.pair_targets import Functions
-from patchtrace.unified.pair_text import RowCodeSource, _Side
+from patchtrace.unified.pair_text import RowCodeSource, _joined, _Side
 from patchtrace.unified.read_model import FunctionPairs, is_collapsed
 
 FIXTURES = Path(__file__).parent / 'fixtures' / 'unified'
@@ -132,10 +132,8 @@ def test_a_switch_whose_cases_go_to_other_blocks_is_not_proved_equal(tmp_path, f
     assert r.facts.limits_hit == ()
 
 
-def test_the_pane_marks_the_jump_and_names_the_case(tmp_path):
-    """Every line of the two functions reads the same: only the table tells them apart."""
-    old, new = switch_side(tmp_path, 'old'), switch_side(tmp_path, 'new', RETARGETED, stamp=1)
-    r = compare(tmp_path, old, new)
+def marked_pair(old, new, r):
+    """What the disassembly pane gets for the function. Every line of the two reads the same."""
     sides, views = [], []
     for name, side in (('older', old), ('newer', new)):
         insns, texts = side.reader.instructions(0), tuple(side.reader.texts(0))
@@ -143,13 +141,41 @@ def test_the_pane_marks_the_jump_and_names_the_case(tmp_path):
                            count=len(texts)))
         views.append(view_of(side.reader, name, 0, insns, texts))
     assert sides[0].lines == sides[1].lines
-    notes: list[str] = []
     functions = Functions(old.reader, new.reader, FunctionPairs([]), (TEXT, TEXT))
-    pair = RowCodeSource._marked_pair(*sides, *views, r.facts, notes, functions)
+    return RowCodeSource._marked_pair(*sides, *views, r.facts, [], functions)
+
+
+def test_the_pane_marks_the_jump_and_names_the_case(tmp_path):
+    """Only the table tells the two functions apart."""
+    old, new = switch_side(tmp_path, 'old'), switch_side(tmp_path, 'new', RETARGETED, stamp=1)
+    r = compare(tmp_path, old, new)
+    pair = marked_pair(old, new, r)
     (hunk,) = pair.hunks
     (delta,) = r.facts.deltas
     assert hunk.length == 1 and pair.older.splitlines()[hunk.start].endswith('  ' + delta.old)
     assert pair.newer.splitlines()[hunk.start].endswith('  ' + delta.new) and ' ; entry 3 of its jump' in delta.new
+
+
+def test_the_pane_names_the_case_of_each_table_of_one_jump(tmp_path):
+    """The code in front of the jump picks one of two tables, and both changed: two deltas are about one line."""
+    body = [('cmp_ri', 'ECX', 5), ('jcc', 'A', 'second'), ('lea_g', 'RDX', DATA_RVA), ('jmp', 'go'), ('label', 'second'),
+            ('lea_g', 'RDX', DATA_RVA + 0x40), ('label', 'go'), ('switch_mem', 'RDX', 'RCX', NAMES), *TAIL]
+
+    def side(label, first, second, stamp):
+        tables = [entries('addresses', order, body, TEXT) for order in (first, second)]
+        return Side(tmp_path, label, body, b'', stamp=stamp, others=READERS, data=tables[0].ljust(0x40, b'\0') + tables[1])
+    old = side('old', ('zero', 'one', 'zero'), ('two', 'other', 'two'), 0)
+    new = side('new', ('zero', 'zero', 'one'), ('other', 'two', 'two'), 1)
+    r = compare(tmp_path, old, new)
+    pair = marked_pair(old, new, r)
+    (hunk,) = pair.hunks
+    first, second = r.facts.deltas
+    assert pair.newer.splitlines()[hunk.start].endswith(f'  {first.new}, {second.new.partition(" ; ")[2]}')
+
+
+def test_only_the_first_two_cases_of_one_jump_are_written_out():
+    assert _joined([]) == '' and _joined(['a']) == 'a' and _joined(['a', 'b']) == 'a, b'
+    assert _joined(['a', 'b', 'c', 'd']) == 'a, b, and 2 more'
 
 
 @pytest.mark.parametrize('form', FORMS)
