@@ -83,3 +83,24 @@ def test_nor_do_callers_that_agree_hide_it_two_calls_away(tmp_path, kind, second
           for user in callers)], sha=sha) for side, (label, sha) in enumerate(builds)]
     targets = TargetMap(*readers, [wrappers, *callers], call_pairs={wrappers: None})
     assert targets.function_state(*wrappers, callers[0]) == (MAPPED if known else UNMAPPED)
+
+
+def test_what_lies_too_deep_to_be_known_is_no_claim_either(tmp_path):
+    """`user` calls three wrappers in a row, and the last of them calls a function whose own callee comes from
+    a register: that is a jump to `far`, which moved. Behind that many calls the jump is not followed any
+    more. So nothing is proved about the call of `user`, and it must not seem to be another call."""
+    far, stub, computed, user = 0x1800, 0x1700, 0x1100, 0x1400
+    readers = []
+    for by, (label, sha) in zip((0, 0x40), (('old', OLD_SHA), ('new', NEW_SHA)), strict=True):
+        functions = [
+            *(function(at, [('call', at + 0x40), ('ret',)]) for at in (0x1040, 0x1080, 0x10c0)),
+            function(computed, [('call_reg', 'RAX'), ('ret',)]),
+            function(user, [('call', 0x1040), ('ret',)]),
+            function(stub, [('jmp', far + by)], kind='thunk', thunk_target=far + by),
+            function(far + by, [('mov_ri', 'EAX', 1), ('ret',)])]
+        functions[3]['calls'][0][1] = stub
+        readers.append(build_reader(tmp_path, label, functions, sha=sha))
+    targets = TargetMap(*readers, [(user, user), (far, far + 0x40)])
+    assert targets.function_state(stub, stub) == MAPPED
+    assert targets.function_state(0x1040, 0x1040) == UNMAPPED
+    assert targets.undecided(0x1040, 0x1040, (user, user))

@@ -1274,7 +1274,8 @@ class TargetMap:
         if key not in self._open_cache:
             led, state = self._cases(t, u)
             self._open_cache[key] = (
-                state != MAPPED or any(self.function_state(x, y) != MAPPED for x, y in sorted(led))
+                state != MAPPED
+                or any(self.function_state(x, y, None, depth + 1) != MAPPED for x, y in sorted(led))
                 or any(kind != 'data' and self._cases_open(x, y, depth + 1)
                        for kind, x, y in self._shared_references(t, u)))
         return self._open_cache[key]
