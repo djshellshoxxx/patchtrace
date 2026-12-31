@@ -235,13 +235,17 @@ def test_the_results_of_two_systems():
 
 # --- the workflow -----------------------------------------------------------------------------------------------------
 
-def test_the_workflow_checks_the_same_dlls_on_both_systems():
+def workflow() -> dict:
     yaml = pytest.importorskip('yaml')
-    document = yaml.safe_load((ROOT / '.github' / 'workflows' / 'live-unified.yml').read_text(encoding='utf-8'))
-    steps = {name: document['jobs'][name]['steps'] for name in ('windows', 'linux')}
+    return yaml.safe_load((ROOT / '.github' / 'workflows' / 'live-unified.yml').read_text(encoding='utf-8'))
+
+
+def test_the_workflow_checks_the_same_dlls_on_both_systems():
+    jobs = workflow()['jobs']
+    steps = {name: jobs[name]['steps'] for name in ('msvc-windows', 'msvc-linux')}
     commands = {name: [step['run'] for step in found if 'msvc' in step.get('run', '')] for name, found in steps.items()}
-    build, check = commands['windows']
-    again, = commands['linux']
+    build, check = commands['msvc-windows']
+    again, = commands['msvc-linux']
     assert build == 'python tools/unified/msvc_build.py --compiler cl --out fx/msvc'
     pairs = {variant.name for variant in msvc_build.VARIANTS}
     records = []
@@ -254,14 +258,44 @@ def test_the_workflow_checks_the_same_dlls_on_both_systems():
     # each log can hold one pair, so the two logs give one of either source
     assert set(records) <= pairs and [record.partition('-')[0] for record in records] == ['c', 'cpp']
     assert args.other_results == Path('windows/live-out/live-msvc-windows.json')
-    upload, = (step for step in steps['windows'] if 'upload-artifact' in step.get('uses', ''))
-    assert {'fx/*.dll', 'fx/msvc/*.dll', 'fx/msvc/*.map', 'fx/msvc/*.lst', 'fx/msvc/build.json', 'live-out/*.json'} == set(
+    upload, = (step for step in steps['msvc-windows'] if 'upload-artifact' in step.get('uses', ''))
+    assert {'fx/msvc/*.dll', 'fx/msvc/*.map', 'fx/msvc/*.lst', 'fx/msvc/build.json', 'live-out/*.json'} == set(
         upload['with']['path'].split())
+    download, = (step for step in steps['msvc-linux'] if 'download-artifact' in step.get('uses', ''))
+    assert download['with'] == {'name': upload['with']['name'], 'path': 'windows'}
+
+
+def test_a_fault_of_the_compiler_check_takes_no_older_check_away():
+    """A job is skipped when a job that it needs has failed. So the older jobs know nothing of the compiler check, and
+    its job on Linux runs as soon as there are DLLs: it has the record of another pair and compares the results."""
+    jobs = workflow()['jobs']
+    assert set(jobs) == {'windows', 'linux', 'msvc-windows', 'msvc-linux'}
+    assert 'needs' not in jobs['windows'] and jobs['linux']['needs'] == 'windows' and 'if' not in jobs['linux']
+    assert not [step for name in ('windows', 'linux') for step in jobs[name]['steps'] if 'msvc_' in step.get('run', '')]
+    first, second = jobs['msvc-windows'], jobs['msvc-linux']
+    assert 'needs' not in first and second['needs'] == 'msvc-windows'
+    built, = (step for step in first['steps'] if 'msvc_build.py' in step.get('run', ''))
+    assert first['outputs'] == {'built': '${{ steps.' + built['id'] + '.outcome }}'}
+    assert second['if'] == "${{ !cancelled() && needs.msvc-windows.outputs.built == 'success' }}"
+    # and one that builds nothing downloads no Ghidra
+    named = [step.get('name', '') for step in first['steps']]
+    assert named.index(built['name']) < next(at for at, name in enumerate(named) if name.startswith('Install Ghidra'))
+
+
+@pytest.mark.parametrize('older, newer', [('windows', 'msvc-windows'), ('linux', 'msvc-linux')])
+def test_the_jobs_get_ghidra_in_the_same_way(older, newer):
+    """The step stands there twice, because each job has a machine of its own."""
+    jobs = workflow()['jobs']
+    first, second = ([step for step in jobs[name]['steps'] if step.get('name', '').startswith('Install Ghidra')]
+                     for name in (older, newer))
+    assert len(first) == 1 and first == second
+    assert jobs[older]['runs-on'] == jobs[newer]['runs-on']
+    actions = ({step['uses'] for step in jobs[name]['steps'] if 'uses' in step} for name in (older, newer))
+    assert next(actions) == next(actions)
 
 
 def test_the_workflow_runs_when_the_code_that_it_checks_changes():
-    yaml = pytest.importorskip('yaml')
-    document = yaml.safe_load((ROOT / '.github' / 'workflows' / 'live-unified.yml').read_text(encoding='utf-8'))
+    document = workflow()
     events = document.get('on', document.get(True))
     assert events['push']['paths'] == events['pull_request']['paths']
     listed = set(events['push']['paths'])
