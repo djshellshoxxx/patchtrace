@@ -87,12 +87,13 @@ def _targets_of(view: FnView) -> list[CallTarget]:
 
 
 Loose = Mapping[Voter, Voter | None]        # rows that map nothing -> the one pair they rest on (`channels.loose_pairs`)
-SAME, ROW, LOOK_ALIKE, OTHER = range(4)       # what is known about two callees, the surest answer first
+SAME, NAMED, ROW, LOOK_ALIKE, OTHER = range(5)       # what is known about two callees, the surest answer first
 
 
 def _relation(a: CallTarget, b: CallTarget, targets: TargetMap, voter: Voter | None, loose: Loose) -> int:
-    """SAME: one callee. ROW, LOOK_ALIKE: nothing says that they are one, and nothing says that they are two: a row
-    that maps nothing pairs them, or they are look-alikes that neither rows nor names tell apart. OTHER: two callees."""
+    """SAME: one callee. NAMED, ROW, LOOK_ALIKE: nothing proves that they are one, and nothing says that they are two:
+    they are look-alikes, and what they refer to says that they belong together; a row that maps nothing pairs them;
+    or they are look-alikes that neither rows nor names tell apart. OTHER: two callees."""
     if a.kind == 'ind' or b.kind == 'ind':
         return SAME if a.kind == b.kind else OTHER
     if a.kind == b.kind == 'imp':
@@ -106,11 +107,13 @@ def _relation(a: CallTarget, b: CallTarget, targets: TargetMap, voter: Voter | N
     ends = targets.stands_for(a.value, b.value)
     if targets.names_tell_apart(*ends[-1], voter):
         return OTHER
-    if any(pair in loose and (voter is None or loose[pair] != voter) for pair in ends):
-        return ROW                                       # a row that rests on the judged call alone says nothing
-    if not targets.unpaired_look_alikes(*ends[-1]) and not targets.undecided(a.value, b.value, voter):
+    # A row that rests on the judged call alone says nothing.
+    paired = any(pair in loose and (voter is None or loose[pair] != voter) for pair in ends)
+    if not paired and not targets.unpaired_look_alikes(*ends[-1]) and not targets.undecided(a.value, b.value, voter):
         return OTHER
-    return ROW if any(targets.has_row(*pair, voter) for pair in ends) else LOOK_ALIKE
+    if targets.refer_to_the_same(*ends[-1]):
+        return NAMED
+    return ROW if paired or any(targets.has_row(*pair, voter) for pair in ends) else LOOK_ALIKE
 
 
 def _distinct(targets: list[CallTarget]) -> list[tuple[CallTarget, int]]:

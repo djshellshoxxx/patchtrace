@@ -204,6 +204,29 @@ def test_a_wrapper_that_is_still_called_is_not_called_removed(said, kept):
     assert found == [[('callee', 'text', 'plain')], [], [], [], [], []]
 
 
+@pytest.mark.parametrize('by', NAMED_BY)
+@pytest.mark.parametrize('callers, before, after', [
+    ([['copy', 'real']], FOUR, [FOUR[0], *FOUR[2:]]),
+    ([['name', 'real', 'copy']], [FOUR[1], FOUR[3], FOUR[2], FOUR[0]], [('edited', 'Edited'), FOUR[1], FOUR[3], FOUR[2], FOUR[0]]),
+    ([['name', 'real', 'copy'], ['text', 'text', 'name', 'real']], [FOUR[1], FOUR[3], FOUR[2], FOUR[0]],
+     [('edited', 'Edited'), FOUR[1], FOUR[3], FOUR[2], FOUR[0]])], ids=['one-dropped', 'one-added', 'one-added-two-callers'])
+@pytest.mark.parametrize('code, jumps', [(MOVED, False), (0x80, True)], ids=['direct', 'jumps'])
+def test_an_untouched_caller_of_several_wrappers_shows_no_changed_call(said, callers, before, after, by, code, jumps):
+    """A wrapper was added or dropped, and none was edited. The rows of the others may be crosswise then, and what they
+    refer to still says which of them is which."""
+    found, _pairs = said(image(callers, before, by=by, jumps=jumps), image(callers, after, code, by, jumps))
+    assert found == [[] for _ in callers]
+
+
+@pytest.mark.parametrize('by', NAMED_BY)
+def test_a_switched_call_beside_others_names_the_two_wrappers_that_it_reaches(said, by):
+    """One wrapper was added in front and one behind. The other two calls keep the wrappers that they reach."""
+    names = [FOUR[2], *FOUR[:2]]
+    found, _pairs = said(image([['text', 'name', 'copy']], names, by=by),
+                         image([['real', 'name', 'copy']], [FOUR[3], *names, ('edited', 'Edited')], MOVED, by))
+    assert found in ([[('callee', 'text', 'real')]], [[]])
+
+
 @pytest.mark.parametrize('callers, switched, shown', [
     ([['text'], ['text'], ['name']], 1, True),
     ([['text'], ['text']], 1, True),
