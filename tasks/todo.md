@@ -1,3 +1,32 @@
+## December 31 — exception tables, jump tables, calls, the disassembly pane, search and untrusted text (#397)
+
+- [x] Microsoft C++ exception tables and scope records are compared, with the cleanups that they name (`03-extraction.md`
+  s12.6, `05-fusion-and-noise.md` s2.5).
+- [x] The cases of a `switch` are compared from its jump tables, also in functions that only look alike (RM4-1;
+  `03-extraction.md` s12.10, `05-fusion-and-noise.md` s2.5, s2.7).
+- [x] The disassembly pane marks and names references that changed behind an equal text (COMP-2, COMP-3; `07-ui-and-cli.md`
+  s13).
+- [x] A row that differs only in the length of a jump or call encoding says so with a `layout-only` delta and stays `review`
+  (COMP-6; `05-fusion-and-noise.md` s2.2).
+- [x] Text of analysed files is text in every tooltip; an import never replaces a differing review silently; a cut HTTP
+  answer is refused; `correlate --save-snapshot` writes LF on every system and replaces another file only with `--overwrite`
+  (CLI-13).
+- [x] Search finds text as it is shown and says what a query was read as (`WB1-integration-plan.md`); engine leads name the
+  rules that made them (`PIL-integration-plan.md`).
+- [x] A bundled runtime that fails the fast check (names, types and sizes) is refused on every way to start it, and the
+  message names the way out.
+- [x] Tables sort from the keyboard (K8); panels and the Export dialog read their files on a worker.
+- [ ] Labels that lead into the uncovered code of another part of the function count as not known, although that code is
+  proved equal (a proof too few, met in generated programs only). `irchannels._destination` looks at the function's own
+  uncovered code only.
+- [ ] Labels that no known jump reads are not compared in a callee without a row (`05-fusion-and-noise.md` s2.7 rule 5, s7):
+  a caller of a function in which only the order of the labels changed can keep its proof. A first try cost unchanged
+  look-alikes their proofs.
+- [ ] Jump tables that are not read: a structure with 4-byte offsets, offsets from a label, a negative index.
+- [ ] The facts say `indirect call` for a direct call to an address where the ProgramIR has no function
+  (`irchannels._text_of`).
+- [ ] Windows: `compare`, `series create --run` and `unified run` with a real full package, intact and damaged.
+
 ## December 30 — report privacy, matching proofs, strings, call graph and saves without a freeze (#396)
 
 - [x] Reports: nine findings, amendments A-6 to A-15 of `report-export-contract-v2.md`; paths and credentials in one rule
