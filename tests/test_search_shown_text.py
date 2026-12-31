@@ -316,7 +316,8 @@ def test_a_star_the_whole_word_or_four_letters_find_the_text_after_a_shown_line_
 
 MIXED = ('Policy:\tSystem\\uac\\level', 'Profile:\tC:\\Users\\Public', 'Root:\t%SystemRoot%\\xcopy.exe',
          'Key:\tSYSTEM\\Setup\\Upgrade\\NetDriver', 'Drive:\tD:\\u', 'List:\r\n\tC:\\new\\Temp\\run.log',
-         'reset\x1b[0m now', 'NT\U000e0041Up now', 'Log:\t%s\\u000aAdded by', 'end\U0010fffd')
+         'reset\x1b[0m now', 'NT\U000e0041Up now', 'Log:\t%s\\u000aAdded by', 'end\U0010fffd',
+         'Path:\tD:\\New\\Temp\\Run\\Net\\Tools\\Reports', 'Tag\U000e0041A\U000e0042B\tSYSTEM\\NetDriver\\Run')
 
 
 @pytest.mark.parametrize('query, mode, row', [
@@ -332,6 +333,8 @@ MIXED = ('Policy:\tSystem\\uac\\level', 'Profile:\tC:\\Users\\Public', 'Root:\t%
     (r'reset\x', 'auto', 6), (r'reset\x1', 'auto', 6), (r'reset\x1b[0', 'auto', 6), ('X1B', 'auto', 6),
     (r'NT\U000e0041Up', 'auto', 7), (r'NT\U000E0041Up', 'auto', 7), (r'"nt\u000e0041up"', 'auto', 7),
     (r'NT\U000E00', 'auto', 7), (r'NT\u000e0', 'auto', 7), (r'nt\u000e004', 'prefix', 7), (r'end\U0010FF', 'auto', 9),
+    (r'path:\td:\new\temp\run\net\tools\reports', 'auto', 10), (r'"path:\td:\NEW\temp\run"', 'words', 10),
+    (r'tag\u000e0041a\u000e0042b\tsystem\netdriver\run', 'auto', 11),
     (r'"Log:\t%s\u000aAdded by"', 'auto', 8), (r'Log:\t%s\u000aAdd', 'auto', 8), (r'LOG:\T%S\U000AADDED', 'auto', 8),
 ])
 def test_a_path_part_beside_a_shown_escape_is_found_as_typed(tmp_path, query, mode, row):

@@ -32,7 +32,7 @@ _TYPED = re.compile(r'\\(?i:(?-i:U)[0-9a-f]{8}|u00(?:0[1-9a-f]|10)[0-9a-f]{4}|[n
 # The last one, typed in part.
 _CUT = re.compile(r'\\(?i:(?-i:U)[0-9a-f]{0,7}|u00(?:0[1-9a-f]|10)[0-9a-f]{1,3}|x[0-9a-f]?|u[0-9a-f]{0,3})$')
 _TYPED_CUT = re.compile(f'{_CUT.pattern}|{_TYPED.pattern}')
-_READ_ALL_WAYS = 16  # spellings of one word or phrase: four escapes, each also read as plain text
+_READ_ALL_WAYS = 256  # spellings of one word or phrase: eight escapes, each also read as plain text
 _PATH_START = re.compile(r'[\W_]*\\([ntrNTR])[^\\]{1,3}\\*')
 _CODE = re.compile(r'\b(?i:x[0-9a-f]{2}|u[0-9a-f]{4}|u[0-9a-f]{8})\b')
 _ESCAPE_WORD = '\ue001'  # stands for the backslash of an escape in `shown_copy`; no other text holds this character
