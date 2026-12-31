@@ -8,7 +8,7 @@ from pathlib import Path
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
-from qt_support import join_gui_threads  # noqa: F401
+from qt_support import join_gui_threads, widgets_of  # noqa: F401
 from test_ui_graph_panel import audit, select_change, settle, start, status
 
 from patchtrace.callgraph import panel_data as pd
@@ -307,7 +307,7 @@ def test_minimap_never_writes_state_or_opens_windows(qtbot):
     QTest.mouseClick(panel.minimap, Qt.MouseButton.LeftButton, pos=QPoint(5, 5))
     QTest.keyClick(panel.minimap, Qt.Key.Key_Down)
     assert (controller.seed, controller.history, nav.anchors, shell.copied) == (seed, history, [], [])
-    assert [w for w in QApplication.topLevelWidgets() if w.isVisible() and w is not panel] == []
+    assert [w for w in widgets_of(QApplication.topLevelWidgets) if w.isVisible() and w is not panel] == []
 
 
 # ---- accessibility and tooltips -------------------------------------------------------------------------------------

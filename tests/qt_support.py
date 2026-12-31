@@ -6,6 +6,7 @@ works before, and without importing, ``patchtrace.gui.qt.tasks``: a module that 
 a thread."""
 from __future__ import annotations
 
+import gc
 import statistics
 import sys
 import time
@@ -161,10 +162,23 @@ def slot_timer() -> SlotTimer:
     return SlotTimer()
 
 
+def widgets_of(listing: Callable[[], list[QWidget]]) -> list[QWidget]:
+    """What `QApplication.allWidgets` or `topLevelWidgets` lists. The list holds plain pointers until each has its Python
+    object, and making these runs Python code. The collector could run in between and end the window that an earlier
+    test left, with widgets that the list still holds: an access violation. So it waits until all of them are held."""
+    collecting = gc.isenabled()
+    gc.disable()
+    try:
+        return listing()
+    finally:
+        if collecting:
+            gc.enable()
+
+
 def top_level_windows(app: QCoreApplication | None = None) -> list[QWidget]:
     """Visible top-level windows; a new dock or tab must never add one (one main window)."""
     app = app or QApplication.instance()
-    return [w for w in app.topLevelWidgets() if w.isWindow() and w.isVisible()]
+    return [w for w in widgets_of(app.topLevelWidgets) if w.isWindow() and w.isVisible()]
 
 
 _INTERACTIVE = (QAbstractButton, QLineEdit, QComboBox, QAbstractItemView, QTextEdit, QPlainTextEdit)
@@ -244,6 +258,6 @@ def _paint_counting_data(model: QAbstractItemModel, calls_per_cell: int) -> tupl
 def stop_export_previews() -> None:
     """An Export dialog that a test never showed has no end that stops it: its timer started a build, and a thread, in
     whichever Qt test of the process came next. The end of every Qt test calls this (`conftest`)."""
-    for widget in QApplication.allWidgets():
+    for widget in widgets_of(QApplication.allWidgets):
         if preview := getattr(widget, 'preview_state', None):
             preview.stop()

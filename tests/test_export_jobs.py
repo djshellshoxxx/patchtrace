@@ -433,3 +433,34 @@ def test_a_preview_that_a_test_left_waiting_starts_no_build_in_the_next_one(wind
     assert dialog.preview_state.debounce.isActive()
     stop_export_previews()
     assert not dialog.preview_state.debounce.isActive()
+
+
+WINDOW_LEFT_BEHIND = """
+import gc, sys
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QApplication, QDockWidget, QMainWindow
+from qt_support import stop_export_previews
+app = QApplication([])
+def leave_a_window():
+    window = QMainWindow()
+    window.itself = window                      # only the collector ends it
+    docks = [QDockWidget(str(number), window) for number in range(4)]
+    for dock in docks:
+        window.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, dock)
+    for dock in docks[1:]:
+        window.tabifyDockWidget(docks[0], dock)
+    window.show()
+gc.disable()
+leave_a_window()
+gc.set_threshold(gc.get_count()[0] + int(sys.argv[1]))
+gc.enable()
+stop_export_previews()
+"""
+
+
+@pytest.mark.parametrize('objects', [10, 40, 100])
+def test_the_collector_does_not_end_a_window_while_the_widgets_are_listed(objects):
+    """It ran after that many new objects, in the middle of `allWidgets()`, and the process died."""
+    done = subprocess.run([sys.executable, '-c', WINDOW_LEFT_BEHIND, str(objects)], capture_output=True, text=True,
+                          timeout=120, env={**os.environ, 'PYTHONPATH': os.pathsep.join(sys.path)})
+    assert done.returncode == 0, done.stderr
