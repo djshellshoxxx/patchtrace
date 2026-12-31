@@ -23,7 +23,7 @@ MEMBERS = tuple(member for name in ARTIFACTS for member in (name, name + ".sha25
 def test_windows_project_preflight_runs_before_full_qa_and_reports_skips():
     steps = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["qa"]["steps"]
     report = "windows-project-results.xml"
-    full = next(i for i, step in enumerate(steps) if "--junitxml=qa-results.xml" in step.get("run", ""))
+    full = next(i for i, step in enumerate(steps) if "tools/suite_gate.py" in step.get("run", ""))
     early = [step for step in steps[:full] if f"--junitxml={report}" in step.get("run", "").split()]
     assert len(early) == 1, "Missing focused Windows project results before full QA"
     preflight = early[0]
