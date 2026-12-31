@@ -1,6 +1,7 @@
-"""SPEC-31 05 s2.7 rule 5(iv): what a function without a row leads to, as far as its bytes do not say it. The name
-behind an import slot, the text at an address and the callee of a computed call can change under equal bytes, and
-no row would show it. Through the real pipeline over hand-assembled x86-64. Synthetic: never live evidence."""
+"""SPEC-31 05 s2.7 rule 5(iv): what a function without a row leads to, as far as its bytes do not say it. The
+name behind an import slot, the text at an address and the callee of a computed call can change under equal
+bytes, and no row would show it. Through the real pipeline over hand-assembled x86-64. Synthetic: never live
+evidence."""
 from __future__ import annotations
 
 import sys
@@ -19,13 +20,15 @@ SLOT = DATA + 0x200
 BODIES = {'import': lambda to, moved: [('call_iat', SLOT + moved, f'kernel32.dll!Fn{to}')],
           'text': lambda to, moved: [('lea_g', 'RCX', SLOT + moved, f'text {to}')],
           'call': lambda to, moved: [('load_g', 'EAX', SLOT + moved), ('call_reg', 'RAX')],
-          'jump': lambda to, moved: [('load_g', 'EAX', SLOT + moved), ('switch_jmp', 'RAX', [LEAVES[to] + moved])]}
+          'jump': lambda to, moved: [('load_g', 'EAX', SLOT + moved),
+                                     ('switch_jmp', 'RAX', [LEAVES[to] + moved])]}
 
 
 def image(kind, to, *, moved=0, known=True):
-    """`small` has no row. It uses an import, a text or, through a register, a function that is called `to`, and three
-    functions call it. All of that `moved`. `known`: Ghidra found out what the register holds."""
-    unnamed = {rva: {'name': f'FUN_{BASE + rva:x}', 'name_src': 'DEFAULT'} for rva in range(0x1000, 0x1200, 0x40)}
+    """`small` has no row. It uses an import, a text or, through a register, a function that is called `to`,
+    and three functions call it. All of that `moved`. `known`: Ghidra found out what the register holds."""
+    unnamed = {rva: {'name': f'FUN_{BASE + rva:x}', 'name_src': 'DEFAULT'}
+               for rva in range(0x1000, 0x1200, 0x40)}
     small = function(0x1000 + moved, [*BODIES[kind](to, moved), *([('ret',)] if kind != 'jump' else [])],
                      **unnamed[0x1000 + moved])
     for row in small['calls'] if kind == 'call' else ():
@@ -48,7 +51,7 @@ def image(kind, to, *, moved=0, known=True):
 @pytest.mark.parametrize('moved', [0, 0x40, 0x100])
 @pytest.mark.parametrize('new', ['A', 'B'])
 def test_equal_bytes_do_not_hide_what_else_a_callee_leads_to(judged, new, moved, kind):  # noqa: F811
-    """The callers of `small` are the only place where a change behind it could show. None is claimed there."""
+    """No row but those of the callers of `small` could show a change behind it. None is claimed there."""
     rows = judged(image(kind, 'A'), image(kind, new, moved=moved))
     assert len(users(rows)) == 3
     for _name, _row, facts in users(rows):
@@ -68,14 +71,15 @@ def test_a_callee_that_one_build_alone_knows_is_no_proof(judged, known, kind):  
 @pytest.mark.parametrize('second,known', [('A', True), ('B', False)])
 @pytest.mark.parametrize('kind', ['import', 'text'])
 def test_nor_do_callers_that_agree_hide_it_two_calls_away(tmp_path, kind, second, known):
-    """Two callers switched together from one wrapper to another. The functions behind these have no row, and the
-    second one uses the import or the text `second`."""
+    """Two callers switched together from one wrapper to another. The functions behind these have no row, and
+    the second one uses the import or the text `second`."""
     wrappers, callers = (0x1000, 0x1040), ((0x1300, 0x1340), (0x1380, 0x13c0))       # all moved equally far
+    builds = ('old', OLD_SHA), ('new', NEW_SHA)
     readers = [build_reader(tmp_path, label, [
         *(function(at, [('call', at + 0x100), ('ret',)]) for at in wrappers),
         *(function(at + 0x100, [*BODIES[kind](to, 0x2000 - DATA + 0x40 * (to == 'B')), ('ret',)])
           for at, to in zip(wrappers, ('A', second), strict=True)),
-        *(function(user[side], [('mov_ri', 'EAX', user[0]), ('call', wrappers[side]), ('ret',)]) for user in callers)],
-        sha=sha) for side, (label, sha) in enumerate((('old', OLD_SHA), ('new', NEW_SHA)))]
+        *(function(user[side], [('mov_ri', 'EAX', user[0]), ('call', wrappers[side]), ('ret',)])
+          for user in callers)], sha=sha) for side, (label, sha) in enumerate(builds)]
     targets = TargetMap(*readers, [wrappers, *callers], call_pairs={wrappers: None})
     assert targets.function_state(*wrappers, callers[0]) == (MAPPED if known else UNMAPPED)

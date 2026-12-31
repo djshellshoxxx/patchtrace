@@ -640,9 +640,9 @@ def test_a_row_of_the_two_functions_shows_what_changed_in_them(tmp_path):
 
 def test_equal_bytes_without_a_row_are_no_evidence(tmp_path):
     """They stand at the same address, and only what they lead to can have changed: the target map sees a
-    function with other bytes there, and another import (05 s2.7 rule 5(iv), corrected 2026-12-31), but does not
-    say what that means. A row of two jumps to them says nothing about that either. In one run of the same file
-    nothing can have changed."""
+    function with other bytes there, and another import (05 s2.7 rule 5(iv), corrected 2026-12-31), but claims
+    nothing. A row of two jumps to them says nothing about that either. In one run of the same file nothing
+    can have changed."""
     def image(last):
         return [function(0x1000, calls(0x1040)), function(0x1040, last),
                 function(0x1080, [('jmp', 0x1000)], kind='thunk', thunk_target=0x1000)]
