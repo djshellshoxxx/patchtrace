@@ -378,3 +378,11 @@ CALL_TEXT(call_text_changed, 0x342, PICK("length is not checked", "length is now
 typedef int (*handler_t)(int);
 handler_t volatile g_handler = tail_a;
 API int call_pointer_same(int value) { return g_handler(value + 0x351) - 1; }
+
+/* Every helper is there in both builds, whoever calls it. */
+API unsigned long c_keep(int value) {
+    release(value);
+    discard(value + 1);
+    return wrap_tick() + wrap_thread() * 3 + wrap_process() * 5 + get_red() + get_green() + get_blue() + get_gray()
+        + tail_a(1) + tail_b(2) + tail_c(3) + tail_d(4) + tail_e(5) + tail_f(6);
+}

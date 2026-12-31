@@ -7,8 +7,6 @@
 #define HELPER __declspec(noinline) static
 #define NOTHING
 
-extern "C" __declspec(dllimport) void __stdcall OutputDebugStringA(const char *text);
-
 volatile int g_state = 3;
 volatile int g_log[16];
 
@@ -200,3 +198,10 @@ RETHROW(cpp_rethrow_changed, 0x4a2, PICK(throw, (void)0))
     }
 NO_THROW(cpp_noexcept_same, 0x4b1, noexcept)
 NO_THROW(cpp_noexcept_changed, 0x4b2, PICK(NOTHING, noexcept))
+
+// Both guards are there in both builds, whoever uses them.
+API int cpp_keep(int value) {
+    Guard first(value);
+    OtherGuard second(value + 1);
+    try { return risky(value); } catch (const ErrType &) { return 1; } catch (int) { return 2; }
+}
