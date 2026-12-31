@@ -40,7 +40,8 @@ NORM_VERSION = 'norm/1'
 #    how many of them are certain. A `switch` whose table was not read is recorded as such.
 # 10 (2026-12-30): the `eh` document lists the .pdata part of every function, also a single one: the extent that
 #    the analysed body does not show.
-INGEST_REVISION = 10
+# 11 (2026-12-31): the `eh` document names the import to which the handler only jumps.
+INGEST_REVISION = 11
 INS_VERSION = 'ins/1'
 DB_NAME = 'ir.sqlite3'
 MANIFEST_NAME = 'manifest.json'

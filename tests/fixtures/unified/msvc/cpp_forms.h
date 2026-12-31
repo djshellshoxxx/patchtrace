@@ -15,7 +15,8 @@ struct ErrType { int code; };
 struct ErrBase { int code; };
 struct ErrMore : ErrBase { int more; };
 
-HELPER int touch(int value) { g_state += value; return g_state ^ 0x2a; }
+// The helpers have more than five instructions: a shorter function is never paired by its content alone.
+HELPER int touch(int value) { g_state += value; g_log[14] ^= value << 2; return (g_state ^ 0x2a) - value; }
 HELPER int stir(int value) { g_state = (g_state << 3) - value; return g_state + 7; }
 HELPER void release(int value) { g_log[value & 15] = g_state; g_state--; }
 HELPER void discard(int value) { g_log[(value + 1) & 15] = value; g_state -= 2; }

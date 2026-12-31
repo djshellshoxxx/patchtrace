@@ -70,12 +70,13 @@ def with_hole(record: dict, hole: bytes) -> tuple[dict, bytes]:
 class Side:
     """One image: `body` are the instructions flow reaches, `rest` the bytes behind them inside the .pdata
     range. The NOPs of the body stand for `hole`, if any. `entries` are those of `others` that have a `.pdata`
-    entry of their own: (place in `others`, unwind data, and the `rest` of it, if any)."""
+    entry of their own: (place in `others`, unwind data, and the `rest` of it, if any). `stub`: the bytes of the
+    handler, which is no function of the analysis then."""
 
     def __init__(self, tmp_path, label: str, body: list, rest: bytes, *, scopes=None, end: int | None = None,
                  begin: int = TEXT, pad: bytes = b'', stamp: int = 1, imports: dict | None = None,
                  others: tuple = (), data: bytes = b'', virtual: int = 0, unwind: bytes = b'',
-                 hole: bytes = b'', entries: tuple[tuple, ...] = ()):
+                 hole: bytes = b'', entries: tuple[tuple, ...] = (), stub: bytes = b''):
         code_size = len(function(begin, body, sym={'slot': SLOT, 'table': 0})['raw']) // 2
         record = function(begin, body, name='parse', sym={'slot': SLOT, 'table': begin + code_size})
         handler = function(HANDLER, [('jmp_iat', SLOT + 8, SEH_HANDLER)], name='__C_specific_handler', kind='thunk',
@@ -98,7 +99,7 @@ class Side:
             unwind += info
         path = tmp_path / f'{label}.dll'
         path.write_bytes(build_pe(PeSpec(kind='dll', image_base=BASE, timestamp=stamp, imports=imports or {}, sections=[
-            SectionSpec('.text', text.ljust(HANDLER - TEXT, b'\xcc') + bytes.fromhex(handler['raw']), CODE,
+            SectionSpec('.text', text.ljust(HANDLER - TEXT, b'\xcc') + (stub or bytes.fromhex(handler['raw'])), CODE,
                         virtual_size=0x1000),
             SectionSpec('.xdata', unwind, RDATA),
             SectionSpec('.pdata', pdata, RDATA),
@@ -107,7 +108,7 @@ class Side:
         (work / 'ir').mkdir(parents=True)
         with VerifiedArtifactReader.open_path(path) as reader:
             self.sha, self.tables = reader.sha256, read_pe_tables(reader)
-            records = [record, *others, handler]
+            records = [record, *others, *(() if stub else (handler,))]
             lines = write_jsonl(work / 'ir.jsonl', [
                 header(self.sha, mode='analyze', size=self.tables.size_of_image), *records,
                 footer(len(records), sum(len(item['insns']) for item in records))])

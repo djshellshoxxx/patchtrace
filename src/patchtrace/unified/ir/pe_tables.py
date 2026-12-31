@@ -61,6 +61,9 @@ _SHORT_BRANCH = re.compile(rb'[\xeb\x70-\x7f\xe0-\xe3](?=(.))', re.DOTALL)
 # mov rax,[cookie]; xor rax,rsp, or rax,rbp in a function that has its frame there (`_alloca`)
 _COOKIE_SETUP = re.compile(rb'\x48\x8b\x05.{4}\x48\x33(?:\xc4|(?P<rbp>\xc5))', re.DOTALL)
 RBP = 5                       # number of the register in an unwind record
+# A stub that only jumps: to another one (the link table of /INCREMENTAL), or through an import slot.
+_STUB_JUMP = re.compile(rb'\xe9(.{4})|\x48?\xff\x25(.{4})', re.DOTALL)
+MAX_STUB_JUMPS = 4
 
 
 def _any_byte(matches: Callable[[int], bool]) -> bytes:
@@ -630,6 +633,7 @@ class _Handlers:
         self._rva_reader = rva_reader
         self._cxx = CxxTables(rva_reader.read, rva_reader.read_prefix, tables.may_run, tables.import_slots)
         self._left = MAX_HANDLER_BYTES
+        self._imported: dict[int, str | None] = {}
 
     def signature(self, primary: Primary) -> str | None:
         """Normalised UNWIND_INFO of a primary entry; scope begin/end/target are function-relative."""
@@ -650,12 +654,32 @@ class _Handlers:
             if handler is None:
                 return EH_UNAVAILABLE
             document['handler'] = struct.unpack('<I', handler)[0]
+            if name := self._handler_import(document['handler']):
+                document['handler_import'] = name
             found = self._document(primary, tail + 4, _frame_size(codes_bytes, version))
             if found is None:
                 return EH_UNAVAILABLE
             document.update(found)
         text = json.dumps(document, sort_keys=True, separators=(',', ':'))
         return text if len(text) <= MAX_EH_BYTES else EH_UNAVAILABLE
+
+    def _handler_import(self, rva: int) -> str | None:
+        """The import to which the code at `rva` does nothing but jump: `i` and the digest of `<dll>!<name>`. The
+        analysis makes no function of a stub that only unwind records name, so nothing else could say that two
+        of them are the same."""
+        if rva not in self._imported:
+            at, name = rva, None
+            for _ in range(MAX_STUB_JUMPS):
+                jump = _STUB_JUMP.match(self._rva_reader.read_prefix(at, 7))
+                if jump is None:
+                    break
+                at += jump.end() + struct.unpack('<i', jump[1] or jump[2])[0]
+                if jump[2]:
+                    slot = self._tables.import_slots().get(at)
+                    name = None if slot is None else 'i' + hashlib.sha256(slot.encode()).hexdigest()[:32]
+                    break
+            self._imported[rva] = name
+        return self._imported[rva]
 
     def landing_pads(self, primary: Primary) -> tuple[int, ...]:
         """The places in the function, relative to its entry, at which its exception tables say that it goes

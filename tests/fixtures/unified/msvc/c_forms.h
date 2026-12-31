@@ -20,7 +20,8 @@ volatile int g_state = 3;
 volatile int g_log[16];
 volatile int g_red = 1, g_green = 2, g_blue = 3, g_gray = 4;
 
-HELPER int touch(int value) { g_state += value; return g_state ^ 0x2a; }
+/* The helpers have more than five instructions: a shorter function is never paired by its content alone. */
+HELPER int touch(int value) { g_state += value; g_log[14] ^= value << 2; return (g_state ^ 0x2a) - value; }
 HELPER int stir(int value) { g_state = (g_state << 3) - value; return g_state + 7; }
 HELPER void release(int value) { g_log[value & 15] = g_state; g_state--; }
 HELPER void discard(int value) { g_log[(value + 1) & 15] = value; g_state -= 2; }
@@ -249,12 +250,12 @@ SW_UCHAR(sw_uchar_same, 0x261, 5, 6)
 SW_UCHAR(sw_uchar_changed, 0x262, PICK(5, 6), PICK(6, 5))
 
 /* Every case ends in a jump to another function. */
-HELPER int tail_a(int value) { g_log[1] = value; return value + g_state; }
-HELPER int tail_b(int value) { g_log[2] = value * 3; return value - g_state; }
-HELPER int tail_c(int value) { g_log[3] = value ^ 9; return value * g_state; }
-HELPER int tail_d(int value) { g_log[4] = value >> 1; return value | g_state; }
-HELPER int tail_e(int value) { g_log[5] = ~value; return value & g_state; }
-HELPER int tail_f(int value) { g_log[6] = value + 77; return value ^ g_state; }
+HELPER int tail_a(int value) { g_log[1] = value; g_state += 3; return value * 5 + g_state; }
+HELPER int tail_b(int value) { g_log[2] = value * 3; g_state ^= value; return value - g_state; }
+HELPER int tail_c(int value) { g_log[3] = value ^ 9; g_state -= value; return value * g_state; }
+HELPER int tail_d(int value) { g_log[4] = value >> 1; g_state |= 16; return (value + 1) | g_state; }
+HELPER int tail_e(int value) { g_log[5] = ~value; g_state &= 0x7fff; return (value ^ 6) & g_state; }
+HELPER int tail_f(int value) { g_log[6] = value + 77; g_state <<= 1; return value ^ g_state; }
 #define SW_TAIL(name, number, second, third) \
     API int name(int key, int value) { \
         switch (key) { \

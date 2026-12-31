@@ -128,12 +128,15 @@ LBB2_2:
 	incl	%edx
 LBB2_4:
 	retq
+.Lfunc_end2:
 	.section	.rdata,"dr",associative,pick
 	.p2align	2, 0x0
 .LJTI2_0:
 	.long	LBB2_2-.LJTI2_0
 	.long	LBB2_4-.LJTI2_0
 	.long	LBB2_2-.LJTI2_0
+	.seh_handlerdata
+	.long	(.Llsda_end0-.Llsda_begin0)/16 # Number of call sites
 	.section	.text,"xr",one_only,pick
 	.seh_endproc
                                         # -- End function
@@ -199,6 +202,14 @@ def test_the_listing_of_clang_takes_the_places_from_the_map():
     found = listing.read_listing(CLANG).resolve(symbols)
     assert found.unread == ()
     assert [(t.at, t.cases) for t in found.tables[0x1040]] == [(None, (0x1050, 0x1053, 0x1050))]
+
+
+def test_a_long_name_of_clang_has_its_comment_on_the_next_line():
+    long = '"?risky@@YAHH@Z":                       # -- Begin function ?risky@@YAHH@Z\n'
+    text = CLANG.replace('pick:                                   # @pick\n', long)
+    assert text != CLANG
+    symbols = {'?risky@@YAHH@Z': 0x1040, 'LBB2_2': 0x1050, 'LBB2_4': 0x1053}
+    assert list(listing.read_listing(text).resolve(symbols).tables) == [0x1040]
 
 
 @pytest.mark.parametrize('broken, reason', [

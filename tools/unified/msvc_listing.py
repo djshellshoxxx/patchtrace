@@ -30,8 +30,8 @@ _LABELS_READ = re.compile(r'(?:PTR|FLAT:)\s*(\$LN\d+@[^\s\[\],+]+)|(?<![\w.])(\.
 _JUMP_TABLE = re.compile(r'\$LN\d|\.LJTI')
 _WORDS = re.compile(r'\b(?:imagerel|FLAT|OFFSET|SHORT)\b:?\s*', re.IGNORECASE)
 _NUMBER = re.compile(r'^[0-9][0-9a-fA-F]*H?$')
-_CLANG_FUNCTION = re.compile(r'^("?)([^\s:"]+)\1:\s*# @')
-_CLANG_ENTRY = re.compile(r'^\s+\.long\s+([^\s-]+)-(\S+)')
+_CLANG_FUNCTION = re.compile(r'^("?)([^\s:"]+)\1:\s*# (?:@|-- Begin function)')
+_CLANG_ENTRY = re.compile(r'^\s+\.long\s+(LBB\d+_\d+)-\.LJTI')
 _SYMBOL = re.compile(r'^\s*[0-9a-f]{4}:[0-9a-f]{8}\s+(\S+)\s+([0-9a-f]{16})\s')
 _BASE = re.compile(r'^\s*Preferred load address is ([0-9a-f]+)', re.MULTILINE)
 
@@ -185,7 +185,8 @@ class _Reader:
             if match[1].startswith('LBB') and self.function is not None:
                 self.function.labels[self.waiting.pop()] = 0
         elif match := _CLANG_ENTRY.match(line):
-            self.data('D', self.waiting.pop() if self.waiting else None, [match[1]])
+            self.data('D', self.waiting[-1] if self.waiting else None, [match[1]])
+            self.waiting.clear()
         else:
             self._bytes(line)
 
