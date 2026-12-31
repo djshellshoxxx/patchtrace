@@ -115,6 +115,25 @@ def test_without_pdata_every_function_can_be_a_part(tmp_path, front):
     assert r.facts.proof is None and 'switch-not-compared' in r.facts.limits_hit
 
 
+# --- a table of the next function behind the data of this one -------------------------------------------------
+
+
+@pytest.mark.parametrize('order', [NAMES, NAMES[::-1]], ids=['equal', 'exchanged'])
+def test_the_end_of_an_array_is_no_table_of_this_function(tmp_path, order):
+    """`for (p = data; p != data + 4; p++)` names the address behind the array. There the compiler put the labels
+    of the next function, which are the labels of that function alone."""
+    body = [('lea_g', 'RBX', DATA_RVA), ('lea_g', 'RDX', DATA_RVA + 32), ('load_m64', 'RAX', 'RBX', 0), ('ret',)]
+    code = [('lea_g', 'RBX', DATA_RVA + 32), ('and_ri', 'ECX', 3), ('switch_mem', 'RBX', 'RCX', NAMES), *TAIL]
+    places = assemble(COLD, code, {})[1]
+    old, new = (
+        Side(tmp_path, f'side{stamp}', body, b'', stamp=stamp, others=(function(COLD, code, name='next', sym={}),),
+             entries=((0, OTHERS['a-prologue']),),
+             data=struct.pack('<8Q', 1, 2, 3, 4, *(BASE + places[name] for name in names)))
+        for stamp, names in enumerate((NAMES, order))
+    )  # fmt: skip
+    assert outcome(compare(tmp_path, old, new)) == PROVED
+
+
 # --- the frame of a function ----------------------------------------------------------------------------------
 
 
