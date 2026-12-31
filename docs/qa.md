@@ -1,3 +1,98 @@
+## December 31 — exception tables, jump tables, calls, the disassembly pane, search and untrusted text (#397)
+
+Follow-up of #396: the open points of its matching proofs, 21 confirmed defects of a fifth discovery round (trust boundaries,
+engines and search, measurement and backend) and the window work that was left. Each package was written by one worker and
+reviewed by another that ran its own generators; the packages were joined by hand and the joined code was reviewed again.
+Numbers are from Linux with synthetic or self-made inputs unless a line says otherwise. Compiled files were read only and
+never run.
+
+- **Whole suite, joined tree:** 37,681 passed, 99 skipped, 3 xfailed and 1 failed of 37,784 tests on Linux, in three parts of
+  5, 8 and 17 minutes with three workers. The failure, `test_dry_run_with_fake_bundle_proves_denial_and_equal_digest`, needs
+  a refused connection that this container does not give; it fails on `main` here too. The unified and documentation tests
+  (6,146) ran on the final code, the other two parts one fix earlier (`facts/samecode.py`, labels of functions that only look
+  alike).
+- **First hosted run of this change** (`3dd52b17`): the native Ghidriff, live Ghidra, rizin, capability tool and Tier R jobs
+  passed. Seven tests failed on Windows and one of them on Linux too, all through the tests: the stand-in for a backend start
+  replaced `Popen`, which Windows does not use, so a placeholder `python.exe` was handed to the system; a helper was imported
+  from the wrong `conftest.py`; and a link of the kind for folders was made to `java.exe`. No program code changed for this.
+- **Second hosted run** (`ee2ae2ca`): one of about 37,600 Windows tests failed, again through the test: the file reader of
+  `tests/test_unified_switch_cost.py` copied the rest of the data for each of 25,379 short reads (6.3 s of a 4 s limit).
+- **Time of the hosted suite:** pytest used one of the four cores of a runner. Slowest jobs of `ee2ae2ca`: `qa` Windows 59
+  minutes, `qa-windows-suite` 54 and 49, `qt-gate` 47. `tools/suite_gate.py` now runs three processes per job, dealt by
+  recorded seconds, and the Qt repeats run two sessions per job. In the next run (`df440c22`) the slowest jobs took 27
+  minutes: `qt-gate` 27, `qa-windows-suite` 27 and 21, `qa` Windows 18 (one of its three processes had ended early).
+- **Third hosted run** (`df440c22`): all six Qt legs passed. Three faults, all in the tests. One test looked for the old
+  command of the full suite. A helper listed all widgets while the collector ended the window of an earlier test, and the
+  process died with an access violation (the same happened on Linux in 9 of 11 tries, and in none after the fix). And a test
+  for leaks counted one step of 3.8 MB in which the interpreter's own table of strings grew.
+- **Microsoft C++ exception tables** (`__CxxFrameHandler3`/`4`, scope records and filters): about 5,260 random call graphs of
+  look-alike functions gave no false proof and no answer that depends on the order. 13 clang pairs for the MSVC target
+  without symbols kept 1,884 of 1,885 proofs, and the lost one says why. Two released pairs of MSVC libraries lost 17 of 715
+  proofs, all with a reason; which of these functions are truly unchanged is not known. Functions made to reach the work
+  limits took 8 to 41 s and at most 140 MB.
+- **Jump tables:** a permuted table, or one more case sent to a known block, was proved equal and hidden. In a sweep over GCC
+  and clang at `-O1` to `-Os` with relocations as the truth, no table that is called complete differed from the true one and
+  no function with exchanged cases kept a proof. The project's Ghidra release and extractor read self-compiled pairs too;
+  that is where the last three wrong readings showed, all fixed. No file of `cl.exe` was available: its forms were tested
+  with assembled code.
+- **When a jump table counts as completely read:** one place decides it, with four written conditions, and labels that no
+  known jump reads are compared as well. On the same kind of compiled pairs, read by the project's Ghidra release: 201 images
+  with 13,798 functions in which two entries were exchanged keep 36 proofs (66 in the version of this branch before the last
+  corrections); all 36 name an array of functions that are called, which is data here. Seven library pairs keep all 3,922
+  proofs that they have without the comparison; four builds of Lua and QuickJS lose one of 3,366. The price in generated
+  programs that were written against this rule: of 1,491 pairs of functions with moved but unchanged code, 652 are proved on
+  the last `main` and 472 now; each of the 180 lost ones says `switch-not-compared`.
+- **Parts of a function:** GCC puts cold code into `f.cold`, and one part can load a label to which the other one jumps.
+  Neither row said a word when these labels changed. Four reviews found false proofs or lost ones in the rules for this; all
+  are fixed or named as a limit in `05-fusion-and-noise.md` s2.5. In 82 images written against these rules, 5,169 exchanged
+  entries left 63 proofs before these rules and 9 with them, and in those 9 the row of the other part names the change or has
+  the word.
+- **Which function a call reaches:** 1,847 pairs of small DLLs, nearly all of them generated or hand-written programs that
+  MinGW GCC compiled before and after an edit; calls judged against the symbols that PatchTrace did not see: functions with
+  the same calls that were said to call something else: 6,397 on the last `main`, now 297. Of 2,761 functions whose calls
+  changed, 1,402 were named right and now 2,233; 419 say nothing, 26 name a part and 83 name the wrong call. Five functions
+  whose callee has another name are proved equal there and were not before: the wrappers had exchanged or lost their imports,
+  so four of the five were read and still reach the same import. Random images with several equal functions (1,500, very few
+  callers each): 2,404 untrue claims, now 116, and 70 false proofs, now 41. The price is there too: of 1,480 callers whose
+  calls changed, 858 were named right and now 370, 1,042 say nothing. A caller that reaches a function only through a jump
+  thunk no longer confirms what it became: one changed thunk had proved itself through its untouched callers, in four ways
+  that three reviews found. In 12,000 random worlds with thunks, 127 false proofs are left (176) and each is on the last
+  `main` too, with 236 untrue claims (30,722). The price in these worlds: 2,052 of 35,299 right proofs became `review`. Six
+  real library pairs (1,926 rows) lost no proof against `main`.
+- **Functions that only look alike:** the joined packages had four faults that no single package had, all fixed: a table that
+  could not be read hid another import or string of the same function, two functions with equal code in front of other tables
+  counted as one, a look-alike behind a table entry was called a change, and such functions were not counted toward the work
+  limit. 2,000 functions with 100 entries each take 0.9 s.
+- **Disassembly pane:** a line whose text is the same but whose string, import or function is another one is marked and
+  named, and a changed case of a `switch` is named at its jump. 23 compiled GCC pairs (171,843 lines) had no unmarked line
+  with another text or another known target and no marked line with the same target. 0 of 82,422 random pairs of recorded
+  functions had an equal line marked. A function of 3,900 instructions takes 0.2 to 0.4 s, one of 50,000 takes 2.6 to 3.6 s.
+- **Untrusted text:** with a file name that holds markup, a real tooltip event drew no picture and read no file. A source
+  test refuses a raw `setToolTip`. 15 kinds of cut and whole HTTP answers: cut ones are refused, for CVE, CSAF and KEV.
+- **`corrections import`** refuses a document that would replace a differing review and lists the entries in the way (the
+  first 20, then a count). Random projects and documents check that the document without these entries imports.
+- **Search:** a word after a tab, a line break or a written escape is found, an escape pasted from a result finds its row
+  again, a kind filter no longer times out at 10,000 functions, and a mode that did not read a text says so. A first version
+  ranked every text with an escape as if it were two to three times as long; the ranking now comes from the text alone. Real
+  program strings, 60 common words: 51 first pages are as on the last `main` (23 before that fix);
+  `C:\Windows\temp\setup.log` for `temp` is row 0 again, not off the page. At 10,000 functions: 0.75 s CPU per query on
+  average (`main` 0.68), index 66 MB (45), build 5.2 s (4.0).
+- **Series:** 1,800 random chains with 2,520 real reverts gave no false and no missed revert.
+- **Measurement:** the false discovery rate at equal coverage equals an exact fraction calculation on 4,000 random cases. The
+  gate now says insufficient data where an older answer was not recorded. No receipt, lock, split or preregistration file
+  changed, and no locked evaluation was run.
+- **Bundled runtime:** a linked or incomplete bundle, or one whose files have other sizes than recorded, next to PatchTrace
+  is started 0 times by `compare`, `series create --run`, `unified run`, Compare and Unified in the window, Diagnose and
+  `intel-tools run --capa-backend ghidra`, also when only `JAVA_HOME` or `PATH` leads into it. Every one names the
+  `PT-BUNDLE-*` line and the way out. All bundles and backends were synthetic.
+- **Window freezes at 10,000 pairs** (real `MainWindow`, offscreen, 60 MB inputs, busy machine, window thread): reading the
+  Unified panel again 0.26 to 0.38 s, now 4 to 23 ms; opening Export 2.8 to 3.9 s, now 0.6 s the first time and below 0.1 s
+  after. This is a second run on a busier machine; `docs/specs/ui.md` has the numbers of the first one.
+
+Not run: live Ghidriff, BinDiff or IDA, a real screen, Narrator or NVDA, signing, installer or disconnected acceptance, a
+real damaged Windows package, and any locked evaluation. No Ghidra record of a `__try`/`__except` function is in the
+repository.
+
 ## December 30 — report privacy, matching proofs, strings, call graph and saves without a freeze (#396)
 
 Follow-up of #393: 28 confirmed defects in reports, enrichment and matching, 13 in `rules/`, the notes that lost their

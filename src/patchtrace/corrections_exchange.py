@@ -34,6 +34,7 @@ MAX_NAME = 4096
 MAX_REVIEWED_MATCHES = 100_000
 MAX_REVIEWED_FINDINGS = 10_000
 MAX_WARNINGS = 20
+MAX_NAMED_CONFLICTS = 20
 SIDES = ('older', 'newer')
 _SHA256 = r'^[0-9a-f]{64}$'
 # The vocabularies are the models' own, so a new category or review state needs no edit here.
@@ -137,9 +138,11 @@ def member_of(function: FunctionRecord) -> Member:
     return Member(address=function.address, name=function.name[:MAX_NAME], id=function.id)
 
 
-def finding_digest(run: InterpretationRun, finding: Finding) -> str:
-    """Bind a stored claim to its complete evidence and provider context, excluding review state."""
-    payload = [run.provider, run.model, run.prompt_version, run.context.model_dump(mode='json'),
+def finding_digest(run: InterpretationRun, finding: Finding, *, stale: bool | None = None) -> str:
+    """Bind a stored claim to its complete evidence and provider context, excluding review state. `stale`: the
+    digest that the claim has with this flag on its context; any correction or undo sets the flag."""
+    context = run.context.model_dump(mode='json') | ({} if stale is None else {'stale': stale})
+    payload = [run.provider, run.model, run.prompt_version, context,
                finding.model_dump(mode='json', exclude={'review', 'analyst_conclusion', 'stale'})]
     return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(',', ':')).encode('ascii')).hexdigest()
 
@@ -269,6 +272,7 @@ class ImportPlan:
     findings: Counts | None = None
     changes: list[dict] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    review_changes: list[dict] = field(default_factory=list)
 
     @property
     def writes(self) -> bool:
@@ -375,9 +379,13 @@ def _apply_corrections(scratch, document: CorrectionsExchange, resolved, cancell
         if present:
             continue
         if any(match.manual for match in holders.values()):
-            raise ExchangeError('PT-CORR-CONFLICT', f'correction {number} names a function that is part of a '
-                                'different manual correction of this project. An import never overwrites an '
-                                'existing correction: undo or re-correct it first')
+            own = '; '.join(_relation_name(_relation_change(match, None, None))
+                            for match in holders.values() if match.manual)
+            raise ExchangeError('PT-CORR-CONFLICT', f'correction {number} ({_entry_name(correction)}) names a function '
+                                f'of a different manual correction of this project ({own}). An import never '
+                                'overwrites an existing correction. Import a copy of the document without entry '
+                                f'{number} of `corrections` and without the reviews of relations that only this entry '
+                                'makes. If the correction of this project is its latest one, you can undo it instead')
         try:
             scratch.correct_match(owner[(older + newer)[0]].id, older, newer, correction.category, correction.note)
         except ValueError as exc:
@@ -390,11 +398,18 @@ def _name(match: FunctionMatch, function_id: str) -> str:
     return next(f.name for f in match.older + match.newer if f.id == function_id)[:MAX_NAME]
 
 
-def _apply_match_reviews(scratch, entries: list[ReviewedMatch], resolved, cancelled) -> Counts:
-    relations = {(frozenset(f.id for f in match.older), frozenset(f.id for f in match.newer)): match
-                 for match in scratch.project.matches}
+def _functions(match: FunctionMatch) -> tuple[frozenset[str], frozenset[str]]:
+    """What a relation is about."""
+    return frozenset(f.id for f in match.older), frozenset(f.id for f in match.newer)
+
+
+def _apply_match_reviews(scratch, entries: list[ReviewedMatch], resolved, cancelled) -> tuple[Counts, list[str]]:
+    """The counts and a warning for each decision that stays because the document may hold only the mark of the
+    engine. An export writes states as they stand, so nobody can tell that mark from an analyst's."""
+    relations = {_functions(match): match for match in scratch.project.matches}
     state = {match.id: match.review for match in scratch.project.matches}
     new = 0
+    kept = []
     seen = set()
     for number, (entry, (older, newer)) in enumerate(zip(entries, resolved, strict=True), 1):
         if cancelled():
@@ -405,23 +420,53 @@ def _apply_match_reviews(scratch, entries: list[ReviewedMatch], resolved, cancel
         seen.add(identity)
         match = relations.get(identity)
         if match is None:
-            raise ExchangeError('PT-CORR-REVIEW', f'review of relation {number}: this project has no relation with '
-                                'exactly these functions')
-        if state[match.id] != entry.status:
+            raise ExchangeError('PT-CORR-REVIEW', f'review of relation {number} ({_entry_name(entry)}): this project '
+                                'has no relation with exactly these functions')
+        if entry.status == 'needs-review' and is_abstention(match) and analyst_reviewed(match):
+            kept.append(f'relation {_relation_name(_relation_change(match, None, None))}: {match.review!r} was kept; '
+                        "the document has 'needs-review', which PatchTrace also sets itself on such a relation")
+        elif state[match.id] != entry.status:
             scratch.review_match(match.id, entry.status)
             state[match.id] = entry.status
             new += 1
-    return Counts(len(entries), new)
+    return Counts(len(entries), new), kept
 
 
-def _apply_finding_reviews(scratch, entries: list[ReviewedFinding], cancelled) -> Counts:
+def _relation_changes(before: ComparisonProject, after: ComparisonProject) -> list[tuple[FunctionMatch, dict]]:
+    """Every relation review that differs afterwards, with its relation. `replaces`: a state that an analyst set
+    gives way to the document. `correction`: the review ends because a correction of the document replaces the
+    relation; that is what a correction of a rejected or open relation is for, and a conflict only for an accepted
+    one."""
+    left = {_functions(match): match for match in after.matches}
+    changes = []
+    for match in before.matches:
+        now = left.pop(_functions(match), None)
+        review = None if now is None else now.review
+        if review == match.review or now is None and not analyst_reviewed(match):
+            continue
+        ends = now is None or now.manual and not match.manual and review == 'unreviewed'
+        replaces = analyst_reviewed(match) and (not ends or match.review == 'accepted')
+        changes.append((match, _relation_change(match, match.review, review, correction=ends, replaces=replaces)))
+    return changes + [(match, _relation_change(match, None, match.review, correction=False, replaces=False))
+                      for match in left.values() if match.review != 'unreviewed']
+
+
+def _relation_change(match: FunctionMatch, old: str | None, new: str | None, **flags: bool) -> dict:
+    return {'kind': 'relation', 'older': [f.name[:MAX_NAME] for f in match.older],
+            'newer': [f.name[:MAX_NAME] for f in match.newer],
+            'status': {'before': old, 'after': new}, **flags}
+
+
+def _apply_finding_reviews(scratch, entries: list[ReviewedFinding], cancelled) -> tuple[Counts, list[dict]]:
+    """A written conclusion outlives an empty one in the document."""
     by_digest: dict[str, list[Finding]] = {}
     for run in scratch.project.interpretations:
-        for finding in run.findings:
-            by_digest.setdefault(finding_digest(run, finding), []).append(finding)
+        for finding in run.findings:  # the flag may differ from the exporting project; the claim is the same
+            for stale in (False, True):
+                by_digest.setdefault(finding_digest(run, finding, stale=stale), []).append(finding)
     state = {finding.id: (finding.review, finding.analyst_conclusion)
              for found in by_digest.values() for finding in found}
-    new = 0
+    changes = []
     seen = set()
     for number, entry in enumerate(entries, 1):
         if cancelled():
@@ -433,11 +478,88 @@ def _apply_finding_reviews(scratch, entries: list[ReviewedFinding], cancelled) -
         if len(found) != 1:
             raise ExchangeError('PT-CORR-REVIEW', f'review of finding {number}: this project has no single finding '
                                 f'with the digest {entry.digest[:16]} ({_shown(entry.summary)} in the document)')
-        if state[found[0].id] != (entry.status, entry.conclusion):
-            scratch.review_finding(found[0].id, entry.status, entry.conclusion)
-            state[found[0].id] = (entry.status, entry.conclusion)
-            new += 1
-    return Counts(len(entries), new)
+        review, conclusion = state[found[0].id]
+        if (review, conclusion) == (entry.status, entry.conclusion):
+            continue
+        kept = entry.conclusion or conclusion
+        changes.append({'kind': 'finding', 'id': entry.id, 'summary': found[0].summary[:MAX_NAME],
+                        'status': {'before': review, 'after': entry.status},
+                        'conclusion': {'before': conclusion, 'after': kept, 'document': entry.conclusion},
+                        'replaces': review not in ('unreviewed', entry.status)
+                        or conclusion not in ('', entry.conclusion)})
+        if (review, conclusion) != (entry.status, kept):
+            scratch.review_finding(found[0].id, entry.status, kept)
+    return Counts(len(entries), sum(_differs(change) for change in changes)), changes
+
+
+def _differs(change: dict) -> bool:
+    values = [change['status'], change.get('conclusion', {'before': '', 'after': ''})]
+    return any(value['before'] != value['after'] for value in values)
+
+
+def _relation_name(change: dict) -> str:
+    return ' -> '.join(escape_text(', '.join(change[side]) or '-')[:120] for side in SIDES)
+
+
+def _conflict_text(change: dict) -> str:
+    old, new = (change['status'][key] for key in ('before', 'after'))
+    if change['kind'] == 'relation':
+        other = f'{new!r} in the document'
+        if change['correction']:
+            other = 'but a correction of the document replaces it'
+        return f'relation {_relation_name(change)}: {old!r} in this project, {other}'
+    own, other = ('no conclusion' if not text else f'conclusion {_shown(text)}'
+                  for text in (change['conclusion']['before'], change['conclusion']['document']))
+    return (f'finding {_shown(change["summary"])}: {old!r} with {own} in this project, '
+            f'{new!r} with {other} in the document')
+
+
+def _entry_name(entry: _Relation) -> str:
+    return ' -> '.join(escape_text(', '.join(member.name for member in getattr(entry, side)) or '-')[:120]
+                       for side in SIDES)
+
+
+def _entries_in_the_way(project: ComparisonProject, document: CorrectionsExchange, resolved, reviewed,
+                        lost: list[FunctionMatch], plan: ImportPlan) -> list[str]:
+    """The entries without which the document is no conflict and still imports; `lost` are the relations in conflict.
+    An accepted relation stays only without every correction that names one of its functions. Then the relations that
+    these corrections make do not exist either, the remainders included, so a review of one goes too, like each
+    review in conflict. Reviews come first: whoever removes only a part of the list is told the rest as a conflict
+    again, and never about a review whose relation is gone."""
+    applied = {change['index'] for change in plan.changes if change['action'] == 'apply'}
+    accepted = {f.id for match in lost if match.review == 'accepted' for f in match.older + match.newer}
+    out = [n for n in sorted(applied) if not accepted.isdisjoint(sum(resolved[n - 1], []))]
+    kept = {tuple(map(frozenset, resolved[n - 1])) for n in applied.difference(out)}
+    moved = frozenset().union(*(side for relation in kept for side in relation))
+    stands = set(kept)
+    for match in project.matches:
+        older, newer = _functions(match)
+        stands |= ({(older - moved, frozenset()), (frozenset(), newer - moved)} if moved & (older | newer) else
+                   {(older, newer)})
+    stands.difference_update(map(_functions, lost))
+    findings = {change['id'] for change in plan.review_changes if change['kind'] == 'finding' and change['replaces']}
+    review = document.review or Review(matches=[], findings=[])
+    return [*(f'entry {n} of `review.matches` ({_entry_name(entry)})'
+              for n, (entry, sides) in enumerate(zip(review.matches, reviewed, strict=True), 1)
+              if tuple(map(frozenset, sides)) not in stands),
+            *(f'entry {n} of `review.findings` ({_shown(entry.summary)})'
+              for n, entry in enumerate(review.findings, 1) if entry.id in findings),
+            *(f'entry {n} of `corrections` ({_entry_name(document.corrections[n - 1])})' for n in out)]
+
+
+def _conflict(changes: list[dict], entries: list[str]) -> ExchangeError:
+    conflicts = [change for change in changes if change['replaces']]
+    named = '; '.join(_conflict_text(change) for change in conflicts[:MAX_NAMED_CONFLICTS])
+    if len(conflicts) > MAX_NAMED_CONFLICTS:
+        named += f'; and {len(conflicts) - MAX_NAMED_CONFLICTS} more'
+    listed = '; '.join(entries[:MAX_NAMED_CONFLICTS])
+    if len(entries) > MAX_NAMED_CONFLICTS:
+        listed += f'; and {len(entries) - MAX_NAMED_CONFLICTS} more: the next import lists them in the same way'
+    return ExchangeError(
+        'PT-CORR-CONFLICT', f'{len(conflicts)} review(s) of this project differ from the document: {named}. '
+        'An import never replaces a review or a conclusion by itself, so nothing was imported. Import the document '
+        f'with --replace-reviews, or import a copy of it without {len(entries)} entr'
+        f'{"y" if len(entries) == 1 else "ies"} (counted from 1 in the document as it is): {listed}')
 
 
 def _capacity(snapshot_bytes: int) -> int:
@@ -454,9 +576,11 @@ def import_capacity(project: ComparisonProject) -> int:
         return 0
 
 
-def plan_import(service, document: CorrectionsExchange, cancelled: Callable[[], bool] = lambda: False) -> ImportPlan:
+def plan_import(service, document: CorrectionsExchange, cancelled: Callable[[], bool] = lambda: False, *,
+                replace_reviews: bool = False) -> ImportPlan:
     """Check the whole document against `service.project` and apply it to a candidate. Raises `ExchangeError` on
-    the first broken rule and `Cancelled`; never touches the project's store."""
+    the first broken rule and `Cancelled`; never touches the project's store. A review or a conclusion of an
+    analyst that the document has differently is a broken rule unless `replace_reviews`."""
     from .service import ProjectService
     project = service.project
     if cancelled():
@@ -483,10 +607,31 @@ def plan_import(service, document: CorrectionsExchange, cancelled: Callable[[], 
     plan = ImportPlan(candidate=project, revision_before=project.revision, source_sha256=hashlib.sha256(source).hexdigest(), changes=changes, warnings=warnings,
                       corrections=Counts(len(changes), sum(change['action'] == 'apply' for change in changes)))
     if review is not None:
-        plan.matches = _apply_match_reviews(scratch, review.matches, reviewed, cancelled)
-        plan.findings = _apply_finding_reviews(scratch, review.findings, cancelled)
+        plan.matches, kept = _apply_match_reviews(scratch, review.matches, reviewed, cancelled)
+        plan.warnings += kept[:MAX_WARNINGS]
+        if len(kept) > MAX_WARNINGS:
+            plan.warnings.append(f'{len(kept) - MAX_WARNINGS} more reviews were kept in the same way')
+        plan.findings, plan.review_changes = _apply_finding_reviews(scratch, review.findings, cancelled)
+    relations = _relation_changes(project, scratch.project)
+    plan.review_changes = [change for _match, change in relations] + plan.review_changes
+    if not replace_reviews and any(change['replaces'] for change in plan.review_changes):
+        lost = [match for match, change in relations if change['replaces']]
+        raise _conflict(plan.review_changes,
+                        _entries_in_the_way(project, document, resolved, reviewed, lost, plan))
+    _keep_conclusions(plan)
     plan.candidate = scratch.project
     return plan
+
+
+def _keep_conclusions(plan: ImportPlan) -> None:
+    """Say which written conclusions stay, then list the actual changes only."""
+    kept = [_shown(change['summary']) for change in plan.review_changes if change['kind'] == 'finding'
+            and change['conclusion']['before'] and not change['conclusion']['document']]
+    plan.warnings += [f'the conclusion of the finding {name} was kept: the document has none'
+                      for name in kept[:MAX_WARNINGS]]
+    if len(kept) > MAX_WARNINGS:
+        plan.warnings.append(f'{len(kept) - MAX_WARNINGS} more conclusions were kept in the same way')
+    plan.review_changes = [change for change in plan.review_changes if _differs(change)]
 
 
 def _project_bytes(project: ComparisonProject) -> bytes:

@@ -6,6 +6,7 @@ and `keep_same` only move, `debug_dump` is deleted and `report_invalid_index` is
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 from pathlib import Path
 
@@ -136,3 +137,67 @@ def place_gzfs(service, content: bytes = b'gzf') -> dict[str, Path]:
     for side, path in paths.items():
         path.write_bytes(content + side.encode())
     return paths
+
+
+# --- a bundled runtime that is damaged after its paths were saved ---------------------------------------------------------
+
+LIBRARY = 'ghidra/Ghidra/lib.jar'
+DAMAGE = {'cut-jar': 'PT-BUNDLE-SIZE', 'cut-manifest': 'PT-BUNDLE-MANIFEST', 'extra-file': 'PT-BUNDLE-EXTRA',
+          'no-manifest': 'PT-BUNDLE-MISSING', 'linked-folder': 'PT-BUNDLE-LINK'}
+
+
+def bundle_next_to(app: Path):
+    """A synthetic bundle in `app/backend` (placeholder files, nothing in it runs) and its reference."""
+    from test_backend_bundle import PLATFORMS, make_bundle
+
+    from patchtrace.backend_bundle import find_bundled_runtime
+    host = 'windows' if os.name == 'nt' else 'linux'
+    app.mkdir()
+    make_bundle(app, host, files={**PLATFORMS[host][1], LIBRARY: b'x' * 4096})
+    ref = find_bundled_runtime(app, host=host)
+    for program in (ref.python, bundled_java(ref)):
+        program.chmod(0o755)
+    return ref
+
+
+def record_starts(monkeypatch) -> list[tuple[str, str | None]]:
+    """What a backend run would start and with which Java. Nothing starts, on either system: Windows does not go
+    through `Popen`."""
+    from patchtrace import jobs
+    started = []
+
+    def refuse(argv, cwd=None, env=None, *_args, **_options):
+        started.append((argv[0], env.get('JAVA_HOME_OVERRIDE')))
+        raise OSError('no process in this test')
+    monkeypatch.setattr(jobs.subprocess, 'Popen', refuse)
+    monkeypatch.setattr(jobs, '_windows_process', refuse)
+    return started
+
+
+def bundled_java(ref) -> Path:
+    return ref.java_home / 'bin' / ('java.exe' if os.name == 'nt' else 'java')
+
+
+def lead_to_bundled_java(monkeypatch, ref, name: str) -> None:
+    """The environment gives a run its Java through `name` (JAVA_HOME or PATH), and it is the bundle's."""
+    for other in ('JAVA_HOME', 'JDK_HOME'):
+        monkeypatch.delenv(other, raising=False)
+    if name == 'PATH':
+        monkeypatch.setenv('PATH', str(ref.java_home / 'bin') + os.pathsep + os.environ['PATH'])
+    else:
+        monkeypatch.setenv(name, str(ref.java_home))
+
+
+def damage_bundle(ref, damage: str) -> None:
+    if damage == 'cut-jar':
+        (ref.root / 'payload' / LIBRARY).write_bytes(b'x')
+    elif damage == 'cut-manifest':
+        ref.manifest_path.write_text('{', encoding='utf-8')
+    elif damage == 'no-manifest':
+        ref.manifest_path.unlink()
+    elif damage == 'linked-folder':
+        from test_backend_bundle import symlink_or_skip
+        ref.root.rename(ref.root.parent / 'moved')
+        symlink_or_skip(ref.root, ref.root.parent / 'moved', directory=True)
+    else:
+        (ref.root / 'surprise.txt').write_bytes(b'x')

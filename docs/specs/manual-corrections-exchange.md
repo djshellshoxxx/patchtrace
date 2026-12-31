@@ -67,6 +67,8 @@ Unknown fields, wrong types and values outside these bounds are refused (strict 
 Function identity is (side, address): the side is the list the member stands in, the address is compared as a
 number after the same hex parsing the unified engine's manual adapter uses (`unified.addressing.parse_va_text`).
 Finding identity requires the exact stored ID and SHA-256 of canonical JSON containing provider, model, prompt version, full interpretation context and full finding (excluding mutable review, analyst conclusion and stale flag).
+The stale flag of the context is in the digest as it stood at export. An import accepts the digest with either value
+of that flag (2026-12-30): every correction, undo and new result sets it, and the claim and its evidence stay the same.
 
 Not in the document, by design: the replaced relations and the remainders (history, not state), match and
 annotation identifiers, timestamps, analyst notes that are not correction reasons, code.
@@ -94,14 +96,40 @@ the project unchanged.
    - already present: the project has a `manual` relation with the same older set, the same newer set, the same
      category and the same note. Counted, nothing to do.
    - conflict: one of the members is part of a different `manual` relation. `PT-CORR-CONFLICT`; an import never
-     overwrites an analyst's existing correction. Undo or re-correct it first.
+     overwrites an analyst's existing correction. The message names both and the entry to leave out of the document;
+     undoing the project's own correction is a way out only while it is the latest one.
    - otherwise the correction is applied with `ProjectService.correct_match`. The relation it replaces is the one
      that holds the first older member (the first newer member when the older list is empty). A refusal by the
      service (for example `split` without exactly one older function) is `PT-CORR-INVALID` with the service's text.
 7. Review state, when the document has it, after the corrections: a relation is found by its exact older and newer
    member sets, a finding by its stored ID and complete evidence/context digest. No match
-   is `PT-CORR-REVIEW`. A state that already equals the document's is counted as already present; other states are
-   set with `review_match` and `review_finding`. States the document does not name are left alone.
+   is `PT-CORR-REVIEW`, which names the entry with its functions or its summary. A state that already equals the
+   document's is counted as already present; other states are set with `review_match` and `review_finding`. States
+   the document does not name are left alone.
+   - conflict (2026-12-30): the project already has an analyst's state that the document has differently. That is a
+     relation review that an analyst set (the `needs-review` that normalization puts on the relations of an
+     abstention group is no analyst state, section 9), a finding review other than `unreviewed`, or a stored
+     analyst conclusion. A relation that an analyst accepted and that a correction of the document replaces is a
+     conflict too, also when the correction is about the same functions. `PT-CORR-CONFLICT` refuses the whole document and names each relation and finding with the
+     stored and the document's value (the first 20, then a count): the earlier rule replaced the later decision of
+     the analyst and only counted it.
+   - `--replace-reviews` lets the document win, for a deliberate restore. A stored conclusion is still kept when the
+     document's conclusion is empty, and a warning names it: an empty field erases nothing.
+   - The other way to import is a copy of the document without the entries that the message lists. The import
+     computes them and gives each with its list, its position counted from 1 and its functions or summary; without all
+     of them the document imports. They are: every entry of `corrections` that names a function of an accepted
+     relation in conflict (there can be several); every entry of `review.matches` for a relation that exists only
+     through these corrections, that is the corrected relation and the `unmatched` remainders of the relations they
+     take functions from; and every entry of `review` that is itself in conflict. The message lists the first 20,
+     reviews before corrections, then a count. Without those 20 the next import is refused with the rest, again as a
+     conflict.
+   - The same `needs-review` in the document is no statement of an analyst either. `corrections export
+     --include-review` writes states as they stand (section 9), so it cannot be told from a mark that nobody set.
+     For an abstention row of this project that an analyst accepted or rejected it changes nothing, also with
+     `--replace-reviews`; it is no conflict and counts as already present, and a warning names the relation.
+   - The end of a review as rejected or needs-review on a relation that a correction replaces is no conflict,
+     because correcting such a relation is what the review asks for. It is listed with the other changes. When the
+     document also names a state for the corrected relation, the rule above compares the two states.
 
 Guarantee (all or nothing). The service has no batch operation and commits once per call, so rule 6 and 7 run
 against an in-memory candidate: a second `ProjectService` over a copy of the project whose store validates exactly
@@ -136,7 +164,7 @@ neither restyle a terminal nor forge a table row.
 |---|---|---|
 | `corrections list PROJECT [--json]` | the manual relations: category, review state, members, note, and for the latest one the annotation that can be undone | nothing |
 | `corrections export PROJECT --out FILE [--include-review] [--json]` | writes the document | `FILE` only |
-| `corrections import PROJECT FILE [--dry-run] [--json]` | applies a document under the rules of section 4 | the project, one commit |
+| `corrections import PROJECT FILE [--dry-run] [--replace-reviews] [--json]` | applies a document under the rules of section 4 | the project, one commit |
 | `corrections undo PROJECT [--annotation ID] [--json]` | `restore_match_override`: puts back the relations the correction replaced; default is the latest active correction, as the desktop does | the project |
 
 Export writes atomically: a temporary file in the destination directory, flushed and synced, then an exclusive hard link. An
@@ -154,7 +182,13 @@ JSON results (the `result` of the `enrichment-cli/1` envelope):
   `written`.
 - `import`: `contract`, `dry_run`, `written`, `corrections` and `review.matches`, `review.findings` (each
   `total`, `new`, `already_present`; `review` null when the document has none), `changes[]` (`index`, `action`
-  `apply` or `already-present`, `category`, `older`, `newer` names), `revision` (`before`, `after`).
+  `apply` or `already-present`, `category`, `older`, `newer` names), `review_changes[]`, `revision` (`before`,
+  `after`). `review_changes[]` holds every review state that the import changes, and nothing for a state already
+  present: `kind` `relation` (`older`, `newer` names) or `finding` (`id`, `summary`), `status` (`before`, `after`;
+  `after` is null when a correction takes the relation apart) with `correction` (the review ends because a
+  correction replaces the relation), for a finding `conclusion` (`before`, `after`, and
+  `document`, the text of the document), and `replaces` (an analyst's state gives way; true only with
+  `--replace-reviews`). Text output has one line for each. A dry run reports the same list.
 - `undo`: `annotation_id`, `match_id`, `restored_relations`, `revision`.
 
 Exit codes: 0 done (also: nothing to import because everything is present); 2 invalid arguments, a project that
@@ -230,7 +264,7 @@ the project. Manual relations and relation review states therefore do not exist 
   is removed; if the snapshot was committed, or its state cannot be determined, the document is kept.
 - Nothing is applied to the new result. A new engine run may relate functions differently, so the analyst decides:
   `patchtrace corrections import PROJECT PROJECT/runs/<id>/superseded-corrections.json` follows section 4 and refuses
-  the whole document when one relation no longer fits.
+  the whole document when one relation no longer fits or was reviewed differently on the new result.
 - A saved document can hold more than one import takes, because the planning work of section 4 grows with the project:
   `corrections_exchange.import_capacity(project)` is the most entries (corrections plus relation reviews) one import
   accepts at that size, 0 for a snapshot over 16 MiB. `plan_import` applies the same rule. The warning of

@@ -1,3 +1,32 @@
+## December 31 — exception tables, jump tables, calls, the disassembly pane, search and untrusted text (#397)
+
+- [x] Microsoft C++ exception tables and scope records are compared, with the cleanups that they name (`03-extraction.md`
+  s12.6, `05-fusion-and-noise.md` s2.5).
+- [x] The cases of a `switch` are compared from its jump tables, also in functions that only look alike (RM4-1;
+  `03-extraction.md` s12.10, `05-fusion-and-noise.md` s2.5, s2.7).
+- [x] The disassembly pane marks and names references that changed behind an equal text (COMP-2, COMP-3; `07-ui-and-cli.md`
+  s13).
+- [x] A row that differs only in the length of a jump or call encoding says so with a `layout-only` delta and stays `review`
+  (COMP-6; `05-fusion-and-noise.md` s2.2).
+- [x] Text of analysed files is text in every tooltip; an import never replaces a differing review silently; a cut HTTP
+  answer is refused; `correlate --save-snapshot` writes LF on every system and replaces another file only with `--overwrite`
+  (CLI-13).
+- [x] Search finds text as it is shown and says what a query was read as (`WB1-integration-plan.md`); engine leads name the
+  rules that made them (`PIL-integration-plan.md`).
+- [x] A bundled runtime that fails the fast check (names, types and sizes) is refused on every way to start it, and the
+  message names the way out.
+- [x] Tables sort from the keyboard (K8); panels and the Export dialog read their files on a worker.
+- [ ] Labels that lead into the uncovered code of another part of the function count as not known, although that code is
+  proved equal (a proof too few, met in generated programs only). `irchannels._destination` looks at the function's own
+  uncovered code only.
+- [ ] Labels that no known jump reads are not compared in a callee without a row (`05-fusion-and-noise.md` s2.7 rule 5, s7):
+  a caller of a function in which only the order of the labels changed can keep its proof. A first try cost unchanged
+  look-alikes their proofs.
+- [ ] Jump tables that are not read: a structure with 4-byte offsets, offsets from a label, a negative index.
+- [ ] The facts say `indirect call` for a direct call to an address where the ProgramIR has no function
+  (`irchannels._text_of`).
+- [ ] Windows: `compare`, `series create --run` and `unified run` with a real full package, intact and damaged.
+
 ## December 30 — report privacy, matching proofs, strings, call graph and saves without a freeze (#396)
 
 - [x] Reports: nine findings, amendments A-6 to A-15 of `report-export-contract-v2.md`; paths and credentials in one rule
@@ -25,17 +54,16 @@
   (CG-3, CG-4); stored Diaphora rows that a run cannot use are named (DIA-1).
 - [x] Tier R: the nightly smoke run and the noise run no longer share a concurrency group; a late noise run cancelled the smoke
   run on 2026-12-28 and 2026-12-30 (`known-answer-corpus.md` s13).
-- [ ] MSVC C++ handler data (`__CxxFrameHandler3`/`4`): the contents are not compared, so a change of a `try` range alone can
-  still be proved unchanged. The spec names this limit.
+- [x] MSVC C++ handler data (`__CxxFrameHandler3`/`4`) are compared, with the cleanups and destructors that they name
+  (`05-fusion-and-noise.md` s2.5).
 - [ ] Record a real Ghidra extraction of a `__try`/`__except` binary and of an MSVC jump table; the checks above use a stand-in.
 - [ ] Reads and writes of the window that are not a save can still fail with a locked project after 5 s while a very large
   history row is deleted on a very slow disk; measure this on Windows.
 - [x] Open panels no longer hold the window for seconds after an edit, the Calls panel keeps its function, and Export Write and
   a backup load the project on their worker (`ui.md`, "Panels after an edit").
-- [ ] A correction still takes 1.2 to 2.9 s at 10,000 pairs, most of it the save and one layout of all rows. The Unified panel
-  hashes both input files on the window thread at each load (0.2 to 0.35 s for two files of 60 MB).
-- [ ] A match review does not refresh the Calls panel, so its leads follow a review only at the next load; opening the Export
-  dialog still takes about 2.7 s at 10,000 pairs.
+- [ ] A correction still takes 1.2 to 2.9 s at 10,000 pairs, most of it the save and one layout of all rows.
+- [x] The Unified panel hashes its input files on a worker; the Calls panel and Search follow a match review; the Export dialog
+  reads its project files on a worker (`ui.md`, `report-export-contract-v2.md` A-16).
 - [ ] SPEC-50 7.6 asks for a report in 2 s; 10,000 pairs take 3 to 5 s per format.
 - [ ] `pilot/sources/snapshot.py` should state a rejected CVE once it has a production caller.
 - [ ] Windows: an interactive check of the export dialog, the backup cancel and the notes list.
@@ -1258,7 +1286,8 @@ Plan and worker briefs: [unified-soundness-swarm-prompt-20261111](../docs/plans/
 - [x] Live, Linux, real Ghidra 12.0.4 (docs/qa.md [S3:ir-facts]): a 61-function MinGW pair (the one real source edit is `material`, 15 `unchanged`, 38 `cosmetic`, 7 `review`) and a 4,060-function pair (236 planted edits all `review`, 3,797 + 21 of 3,824 untouched functions `cosmetic` / `unchanged`, 6 `review`, 0 hidden), 1.4 ms per pair
 - [ ] Integration owner (S3 does not edit `compute.py`, `worker.py`, `fusion/arbiter.py`): pass `ir_sides=IrSides(...)` and `budget=` from `compute.py` (sections from `PeTables.sections`, `identical = older_sha256 == newer_sha256`), fill `ir_older` / `ir_newer`, drop the `ir-not-extracted` limitation when IR is present; `arbiter.to_match(..., flags=judged.flags)`; `worker.MODULES` entries; the `IrReader -> IrSide` adapter of the S2 seam
 - [ ] Open design question (owner / USER): single-use data with no confirmed neighbour stays `unmapped` (spec rules a-c), so a small rebuild-shaped pair leaves rows in `review` (the real MinGW pair: 7 of 61 CRT functions, class `address-only`, never material). A candidate rule "no datum of the section moved and the section tables are equal -> equal addresses map" would clear them but is outside DATA-MAP/1 as specified; G-U1 P0 (`review` <= 0.1 %) is measured on the S6 corpus
-- [ ] Not built or known gaps: switch-table permutation with an unchanged target set is invisible to the IR; block pairing has no similarity fallback (an entry guard leaves many `unknown` deltas, still `review` or `material`); equal-`h1` pairs are not fast-pathed on the `ref` rows (about 8 microseconds per instruction decode, 1.4 ms per small real pair)
+- [x] Switch-table permutation with an unchanged target set (RM4-1): closed 2026-12-30, 03 s12.10; what is not read (structs with 4-byte offsets, offsets from a label, a negative index) is reported as not compared.
+- [ ] Not built or known gaps: block pairing has no similarity fallback (an entry guard leaves many `unknown` deltas, still `review` or `material`); equal-`h1` pairs are not fast-pathed on the `ref` rows (about 8 microseconds per instruction decode, 1.4 ms per small real pair)
 - [ ] BLOCKED / unverified: Windows and MSVC-built IR (RVA-form switches, CFG dispatch, /GS), Python 3.12, G-U1 P0/P1 and G-U2 recall at >= 20 mutants per class on the real Tier R corpus (S6), G-U6 / G-U7 (S6)
 - [ ] S3b (`decompile` mode of the extractor script, worker `refacts`): see its own block
 ### [S3b:decompile] SPEC-31 S3b (2026-10-14, builder worktree)

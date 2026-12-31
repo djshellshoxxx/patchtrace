@@ -11,20 +11,25 @@ CFG logic's (`layout.py`).
 """
 from __future__ import annotations
 
+import hashlib
 import re
 from dataclasses import dataclass, field
 from typing import NamedTuple
 
-from ..contracts import Delta
-from ..ir.features import F_CALL, F_NOP
+from ..contracts import Delta, strip_unsafe
+from ..ir.features import F_CALL, F_COMPUTED, F_COND, F_JUMP, F_NOP
 from ..ir.ins import Insn, Op
 from ..ir.operands import VK_ADDRESS, VK_MEMORY, VK_REGISTER, VK_SCALAR, VK_STACK
+from ..ir.reader import StringRow
 from ..ir.records import MAX_TEXT
 from .align import Alignment, family
 from .datamap import CONFLICT, MAPPED, STRING, UNMAPPED, TargetMap, Voter, string_sha
-from .fnview import FnView
+from .fnview import Call, FnView
 
 TEXT_LIMIT = 120
+NOTE = ' ; '                        # between an instruction text and what its operand stands for
+NOTE_LIMIT = 77                     # leaves 40 characters of `TEXT_LIMIT` to the instruction
+NO_COUNTERPART = 'no confirmed counterpart'
 NON_WRITING = frozenset({'CMP', 'TEST', 'BT', 'PUSH', 'JMP', 'CALL', 'NOP', 'LEA', 'UCOMISS', 'UCOMISD', 'COMISS',
                          'COMISD', 'CMPPS', 'CMPPD', 'PREFETCHT0', 'PREFETCHT1', 'PREFETCHT2', 'PREFETCHNTA'})
 FRAME_REGISTERS = frozenset({'RSP', 'ESP'})
@@ -75,9 +80,69 @@ class OperandResult:
     cons: Consistency = field(default_factory=Consistency)
 
 
-def short(text: object) -> str:
+def short(text: object, limit: int = TEXT_LIMIT) -> str:
     from ...secondary.evidence_view import sanitize_text
-    return sanitize_text(text, TEXT_LIMIT)
+    return sanitize_text(text, limit)
+
+
+def string_row(view: FnView, index: int) -> StringRow | None:
+    """The defined string an instruction references, when it references exactly one."""
+    rows = view.strings.get(view.insns[index].rva, ())
+    return rows[0] if len(rows) == 1 else None
+
+
+def with_note(text: object, note: str | None) -> str:
+    """The instruction text and, behind it, what its operand stands for. The note is what tells the two sides apart,
+    so a long instruction gives way to it."""
+    if not note:
+        return short(text)
+    from ...secondary.evidence_view import sanitize_text
+    return sanitize_text(text, TEXT_LIMIT - len(NOTE) - len(note)) + NOTE + note
+
+
+def _literal(row: StringRow, room: int) -> str:
+    """The stored start of a defined string as one quoted literal: `"` and `\\` escaped, so the text of an image
+    cannot end the literal, and `...` behind it when the string goes on. The text is untrusted."""
+    text, out, left = strip_unsafe(row.prefix or '', replacement='?'), [], room - len('""...')
+    for char in text:
+        piece = f'\\{char}' if char in '"\\' else char
+        if len(piece) > left:
+            break
+        out.append(piece)
+        left -= len(piece)
+    return f'"{"".join(out)}"' + ('...' if len(out) < len(text) or row.length > len(row.prefix or '') else '')
+
+
+def string_notes(old: StringRow | None, new: StringRow | None) -> tuple[str | None, str | None]:
+    """How the strings of the two sides are named. Two different strings that read the same (only the first 64
+    characters are stored, and controls became `?`) carry their digests."""
+    notes = tuple(None if row is None else _literal(row, NOTE_LIMIT) for row in (old, new))
+    if old is not None and new is not None and old.sha != new.sha and notes[0] == notes[1]:
+        digests = f' sha256 {old.sha[:12]}', f' sha256 {new.sha[:12]}'
+        return tuple(_literal(row, NOTE_LIMIT - len(digest)) + digest
+                     for row, digest in zip((old, new), digests, strict=True))
+    return notes
+
+
+def name_notes(old: str | None, new: str | None) -> tuple[str | None, str | None]:
+    """Two import keys or symbols as notes. Two different ones that read the same up to the limit carry their
+    digests, as two strings do. The names are untrusted text."""
+    notes = tuple(strip_unsafe(name, replacement='?')[:NOTE_LIMIT] if name else None for name in (old, new))
+    if notes[0] is None or notes[0] != notes[1] or old == new:
+        return notes
+    digests = [f' sha256 {hashlib.sha256(name.encode()).hexdigest()[:12]}' for name in (old, new)]
+    return tuple(note[:NOTE_LIMIT - len(digest)] + digest for note, digest in zip(notes, digests, strict=True))
+
+
+def target_notes(targets: TargetMap, cls: str, x: object, y: object) -> tuple[str, str]:
+    """What tells two targets apart when the instructions read the same: their symbols, or the known
+    counterpart of each one. `cls` is `fn` or `data`."""
+    names = name_notes(*(targets.target_name(side, cls, value) for side, value in (('older', x), ('newer', y))))
+    if names[0] == names[1]:
+        names = None, None
+    found = [targets.counterpart(side, cls, value) for side, value in (('older', x), ('newer', y))]
+    return tuple(name or (NO_COUNTERPART if other is None else f'{build} counterpart at RVA 0x{other:x}')
+                 for name, other, build in zip(names, found, ('newer', 'older'), strict=True))
 
 
 def is_frame_alloc(insn: Insn) -> bool:
@@ -99,14 +164,15 @@ def holds_effect(view: FnView, block: int) -> bool:
     return any(view.insns[i].flags & F_CALL or is_store(view.insns[i]) for i in view.block_kept[block])
 
 
+def callee_of(call: Call) -> CallTarget:
+    if call.rva is not None:
+        return CallTarget('fn', call.rva)
+    return CallTarget('imp', call.key) if call.key is not None else CallTarget('ind', None)
+
+
 def call_target(view: FnView, index: int) -> CallTarget | None:
     rows = view.calls_at.get(view.insns[index].rva, ())
-    if not rows:
-        return None
-    first = rows[0]
-    if first.rva is not None:
-        return CallTarget('fn', first.rva)
-    return CallTarget('imp', first.key) if first.key is not None else CallTarget('ind', None)
+    return callee_of(rows[0]) if rows else None
 
 
 def landing(view: FnView, rva: int) -> int | None:
@@ -162,10 +228,11 @@ def address_state(old: FnView, new: FnView, i: int, j: int, opi: int, ox: Op, oy
 
 
 def _delta(cls: str, old: FnView, new: FnView, i: int | None, j: int | None, info: DeltaInfo | None = None,
-           channel: str = 'C2') -> tuple[Delta, DeltaInfo]:
-    return (Delta(cls=cls, channel=channel, older_rva=None if i is None else old.insns[i].rva,
+           notes: tuple[str | None, str | None] = (None, None)) -> tuple[Delta, DeltaInfo]:
+    return (Delta(cls=cls, channel='C2', older_rva=None if i is None else old.insns[i].rva,
                   newer_rva=None if j is None else new.insns[j].rva,
-                  old=None if i is None else short(old.text(i)), new=None if j is None else short(new.text(j))),
+                  old=None if i is None else with_note(old.text(i), notes[0]),
+                  new=None if j is None else with_note(new.text(j), notes[1])),
             info or DeltaInfo())
 
 
@@ -177,15 +244,33 @@ def _shape(text: str) -> str | None:
 
 def _compare_operands(old: FnView, new: FnView, i: int, j: int, align: Alignment, targets: TargetMap,
                       voter: Voter | None, out: OperandResult) -> None:
-    before = len(out.deltas)
+    before, mapped = len(out.deltas), out.cons.mapped
     _compare_operand_values(old, new, i, j, align, targets, voter, out)
     x, y = old.insns[i], new.insns[j]
-    if len(out.deltas) == before and x.mnem == y.mnem and x.raw != y.raw:
+    if len(out.deltas) != before or x.mnem != y.mnem:
+        return
+    if x.raw != y.raw:
         # The operand facts carry no SIB scale and no access size: equal facts over differing bytes and a differing
         # listing shape (`*0x4` -> `*0x8`, `dword ptr` -> `qword ptr`) is a change no operand class describes.
         shape_old, shape_new = _shape(old.text(i)), _shape(new.text(j))
         if shape_old is not None and shape_new is not None and shape_old != shape_new:
             out.deltas.append(_delta('unknown', old, new, i, j))
+            return
+    if len(x.raw) != len(y.raw) and _is_direct(x) and _is_direct(y) and out.cons.mapped > mapped:
+        out.deltas.append(length_delta(old, new, i, j))
+
+
+def length_delta(old: FnView, new: FnView, i: int, j: int) -> tuple[Delta, DeltaInfo]:
+    """A direct jump or call to the same target in an encoding of another length."""
+    texts = [f'{short(view.text(k), TEXT_LIMIT - 16)} ({len(view.insns[k].raw)} bytes)'
+             for view, k in ((old, i), (new, j))]
+    return Delta(cls='layout-only', channel='C1', older_rva=old.insns[i].rva, newer_rva=new.insns[j].rva,
+                 old=texts[0], new=texts[1]), DeltaInfo()
+
+
+def _is_direct(insn: Insn) -> bool:
+    """A call or a jump with its target in the instruction."""
+    return bool(insn.flags & (F_CALL | F_JUMP | F_COND)) and not insn.flags & F_COMPUTED
 
 
 def _compare_operand_values(old: FnView, new: FnView, i: int, j: int, align: Alignment, targets: TargetMap,
@@ -209,7 +294,7 @@ def _compare_operand_values(old: FnView, new: FnView, i: int, j: int, align: Ali
         elif ox.vkind == VK_ADDRESS:
             state, context = address_state(old, new, i, j, opi, ox, oy, align, targets, voter)
             out.cons.add(state)
-            _address_delta(state, context, old, new, i, j, ox, oy, out)
+            _address_delta(state, context, old, new, i, j, opi, targets, out)
             if ox.regs != oy.regs:
                 out.deltas.append(_delta('register-only', old, new, i, j))
         elif ox.vkind == VK_SCALAR and ox.value != oy.value:
@@ -236,25 +321,34 @@ def _ints(a: object, b: object) -> tuple[int | None, int | None]:
     return (a if isinstance(a, int) else None, b if isinstance(b, int) else None)
 
 
-def _address_delta(state: str, context: str, old: FnView, new: FnView, i: int, j: int, ox: Op, oy: Op,
+def _address_delta(state: str, context: str, old: FnView, new: FnView, i: int, j: int, opi: int, targets: TargetMap,
                    out: OperandResult) -> None:
     if state not in (CONFLICT, STRING):
         return
+    x, y = old.insns[i].ops[opi].value, new.insns[j].ops[opi].value
+    alike = short(old.text(i)) == short(new.text(j))
     if state == STRING:
-        rows_old, rows_new = old.strings.get(old.insns[i].rva, ()), new.strings.get(new.insns[j].rva, ())
-        rows = (rows_old[0] if len(rows_old) == 1 else None, rows_new[0] if len(rows_new) == 1 else None)
+        rows = string_row(old, i), string_row(new, j)
         out.deltas.append(_delta('string', old, new, i, j, DeltaInfo(
-            strings=tuple(None if r is None else r.prefix for r in rows), shas=tuple(None if r is None else r.sha for r in rows))))
+            strings=tuple(None if r is None else r.prefix for r in rows), shas=tuple(None if r is None else r.sha for r in rows)),
+            string_notes(*rows)))
     elif context == 'function':
-        out.deltas.append(_delta('callee', old, new, i, j, DeltaInfo(tokens=(_function_token(ox.value),
-                                                                             _function_token(oy.value)))))
+        out.deltas.append(_delta('callee', old, new, i, j, DeltaInfo(tokens=(_callee_token(old, i, x),
+                                                                              _callee_token(new, j, y))),
+                                 target_notes(targets, 'fn', x, y) if alike else (None, None)))
     elif context == 'code':
         out.deltas.append(_delta('cfg', old, new, i, j))
     else:
-        out.deltas.append(_delta('data-ref', old, new, i, j, DeltaInfo(data=_ints(ox.value, oy.value))))
+        out.deltas.append(_delta('data-ref', old, new, i, j, DeltaInfo(data=_ints(x, y)),
+                                 target_notes(targets, 'data', x, y) if alike else (None, None)))
 
 
-def _function_token(value: object) -> CallTarget:
+def _callee_token(view: FnView, index: int, value: object) -> CallTarget:
+    """The identity of the called function as C4 names it: Ghidra's reference of a call through an import thunk names
+    the import, its call record the thunk. Without a resolved call record the operand says what is meant."""
+    target = call_target(view, index)
+    if target is not None and target.kind != 'ind':
+        return target
     return CallTarget('imp', value) if isinstance(value, str) else CallTarget('fn', value)
 
 

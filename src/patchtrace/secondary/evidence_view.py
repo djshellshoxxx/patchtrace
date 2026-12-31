@@ -49,7 +49,8 @@ VERDICT_MEANING: dict[str, str] = {
                  'This is about function pairing only.',
     'single-engine': 'Only Ghidriff has a comparable record; absence elsewhere is not contradiction.',
     'unknown': 'No engine output could be compared to this match. Not a negative vote.',
-    'engine-only': 'A secondary engine record that no Ghidriff match covers; listed separately.',
+    'engine-only': 'A secondary engine record for functions that are not among the listed Ghidriff matches. '
+                   'Ghidriff may have matched them as unchanged. Listed separately.',
 }
 ViewState = Literal['no-project', 'no-engines', 'ready', 'partial', 'failed', 'stale', 'unsupported', 'too-large']
 EngineState = Literal['baseline', 'ready', 'not-run', 'failed', 'cancelled', 'unsupported', 'stale']
@@ -339,7 +340,10 @@ def secondary_cell(engine: str, rec: Reconciliation) -> EngineCell:
         return EngineCell(engine, 'pairs-elsewhere', 'pairs elsewhere', key,
                           f'{name} pairs elsewhere', candidates, note)
     if rec.status == 'not-comparable':
-        return EngineCell(engine, 'not-comparable', 'n/c', None, f'{name} not comparable', (), note)
+        return EngineCell(engine, 'not-comparable', 'n/c', None, f'{name} not comparable', candidates, note)
+    if candidates:  # absent, though the engine lists the function: it found no counterpart
+        return EngineCell(engine, 'no-record', 'unmatched', None, f'{name} lists no counterpart, not a vote',
+                          candidates, note)
     return EngineCell(engine, 'no-record', 'no record', None, f'{name} no record', (), note)
 
 
@@ -591,7 +595,7 @@ def build_view_model(*, project_id: str, run_id: str | None, revision: int, olde
             order.get(m.id, 0), older_addr, newer_addr, older_name, newer_name, _line(types, 400),
             _line(m.quality, VALUE_LIMIT), max(0, len(alternatives) - ALTERNATIVES_CAP)))
     rows.sort(key=lambda r: (VERDICT_PRIORITY[r.verdict], r.order))
-    engine_only, more = _engine_only_rows(reports, len(rows))
+    engine_only, more = _engine_only_rows(reports, len(rows), states)
     stale = stale_reason is not None or any(i.state == 'stale' for i in infos)
     reason = stale_reason or (STALE_PAIR if any(i.state == 'stale' for i in infos) else None)
     state = resolve_state(project=True, stale=stale, partial=failed_engines > 0,
@@ -602,9 +606,12 @@ def build_view_model(*, project_id: str, run_id: str | None, revision: int, olde
                              calibration_level, more, failed_engines, generation, len(rows))
 
 
-def _engine_only_rows(reports: Sequence[ReconciliationReport], start: int) -> tuple[tuple[EvidenceRow, ...], int]:
+def _engine_only_rows(reports: Sequence[ReconciliationReport], start: int,
+                      states: dict[str, str]) -> tuple[tuple[EvidenceRow, ...], int]:
     out: list[EvidenceRow] = []
     total = 0
+    by_pair = {report.engine: {(c.older_address, c.newer_address): c for c in report.secondary_only}
+               for report in reports}
     for report in reports:
         engine = report.engine
         for c in sorted(report.secondary_only, key=_candidate_order):
@@ -614,14 +621,19 @@ def _engine_only_rows(reports: Sequence[ReconciliationReport], start: int) -> tu
             cells = []
             for column in ENGINE_COLUMNS:
                 if column == 'ghidriff':
-                    cells.append(EngineCell('ghidriff', 'no-record', 'no record', None, 'Ghidriff no record'))
-                elif column == engine:
-                    text, spoken = _value_text(engine, c)
-                    cells.append(EngineCell(column, 'value', text, c.similarity_milli, spoken, (c,),
+                    cells.append(EngineCell('ghidriff', 'no-record', 'not listed', None,
+                                            'Ghidriff: not among the listed matches'))
+                    continue
+                found = c if column == engine else by_pair.get(column, {}).get((c.older_address, c.newer_address))
+                if found is not None:
+                    text, spoken = _value_text(column, found)
+                    cells.append(EngineCell(column, 'value', text, found.similarity_milli, spoken, (found,),
                                             'engine-only record'))
+                elif column in by_pair:
+                    cells.append(EngineCell(column, 'no-record', 'no record', None,
+                                            f'{ENGINE_NAMES[column]} no record'))
                 else:
-                    cells.append(EngineCell(column, 'not-comparable', 'n/c', None,
-                                            f'{ENGINE_NAMES[column]} not comparable'))
+                    cells.append(state_cell(column, states.get(column, 'not-run')))
             older_name = _line(c.older_name or '', 120)
             newer_name = _line(c.newer_name or '', 120)
             label = newer_name or older_name or f'sub_{(c.newer_address or c.older_address or 0):x}'
@@ -629,7 +641,8 @@ def _engine_only_rows(reports: Sequence[ReconciliationReport], start: int) -> tu
             out.append(EvidenceRow(
                 ident, label, f'{hex_address(c.older_address)} > {hex_address(c.newer_address)}', 'engine-only',
                 False, 'engine-only', VERDICT_LABELS['engine-only'], VERDICT_MEANING['engine-only'], tuple(cells),
-                (), (), (), (), (f'{ENGINE_NAMES[engine]} record not covered by any Ghidriff match',), None,
+                (), (), (), (), (f'{ENGINE_NAMES[engine]} record for functions that are not among the listed matches',),
+                None,
                 _search_key(older_name.lower(), newer_name.lower(), (), (c.older_address, c.newer_address)),
                 start + len(out), c.older_address, c.newer_address, older_name, newer_name))
     return tuple(out), max(0, total - ENGINE_ONLY_CAP)

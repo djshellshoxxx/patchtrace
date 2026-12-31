@@ -225,6 +225,32 @@ def test_diagnose_button_uses_bundle_mode_and_real_line(qtbot, window, exe, monk
     assert f'Bundled runtime {ref.runtime_id}: fast check ok' in dialog.diagnostics.toPlainText()
 
 
+@pytest.mark.parametrize(('damage', 'line'), [
+    ('python', 'PT-BUNDLE-MISSING: python/'), ('ghidra', 'PT-BUNDLE-MISSING: ghidra/'),
+    ('java_home', 'PT-BUNDLE-MISSING: jdk/'), ('root', 'PT-BUNDLE-MISSING: no bundled runtime')])
+def test_diagnose_button_says_what_compare_says_about_an_incomplete_bundle(qtbot, window, exe, monkeypatch, tmp_path,
+                                                                           damage, line):
+    """Not "select an external Python": the bundle that Setup filled in is the reason."""
+    with_bundle(monkeypatch, exe)
+    monkeypatch.setenv('PATCHTRACE_BUNDLE_DIR', str(exe))
+    monkeypatch.setattr(backend, 'run_process', lambda *a, **k: pytest.fail('a process was started'))
+    ref = find_bundled_runtime(exe, host=HOST)
+    ref.python.chmod(0o755)
+    for key, path in (('python', ref.python), ('ghidra', ref.ghidra), ('java_home', ref.java_home)):
+        window.settings.setValue(f'backend/{key}', str(path))
+    getattr(ref, damage).rename(tmp_path / 'aside')
+    dialog = open_setup(qtbot, window)
+    dialog.check.click()
+    qtbot.waitUntil(lambda: dialog.worker is None, timeout=5000)
+    shown = dialog.diagnostics.toPlainText().splitlines()
+    errors = []
+    monkeypatch.setattr(window, 'show_error', errors.append)
+    window.run_analysis()
+    qtbot.waitUntil(lambda: window.worker is None, timeout=5000)
+    assert len(shown) == 2 and [shown[0]] == errors and shown[0].startswith(line)
+    assert 'extract the complete ZIP again' in shown[0] and 'not checked' in shown[1]
+
+
 # ---- MainWindow.backend_config / run ---------------------------------------------------------
 
 def test_backend_config_falls_back_to_bundle_on_first_launch(window, exe, monkeypatch):
@@ -245,6 +271,39 @@ def test_backend_config_unchanged_without_bundle(window, monkeypatch):
     monkeypatch.delenv('PATCHTRACE_BUNDLE_DIR', raising=False)
     config = window.backend_config()
     assert not config.bundle and config.python_executable == '' and config.ghidra_dir == ''
+
+
+@pytest.mark.parametrize(('damage', 'code'), [('cut', 'PT-BUNDLE-MANIFEST'), ('missing', 'PT-BUNDLE-MISSING'),
+                                              ('no-bundle', '')])
+def test_compare_without_a_path_names_the_bundle_that_cannot_be_used(window, exe, monkeypatch, damage, code):
+    monkeypatch.setenv('PATCHTRACE_BUNDLE_DIR', str(exe))
+    manifest = exe / 'backend' / 'manifest.json'
+    if damage == 'cut':
+        manifest.write_text('{', encoding='utf-8')
+    elif damage == 'missing':
+        manifest.unlink()
+    else:
+        (exe / 'backend').rename(exe / 'aside')
+    errors = []
+    monkeypatch.setattr(window, 'setup', lambda: None)           # closed without a path
+    monkeypatch.setattr(window, 'show_error', errors.append)
+    window.run_analysis()
+    (error,) = errors
+    assert error.startswith(code or 'Configure the external Python') and (
+        'extract the complete ZIP again' in error) is bool(code)
+
+
+@pytest.mark.parametrize('own', ['python', 'ghidra'])
+def test_compare_with_one_own_path_asks_for_the_other_one(window, exe, tmp_path, monkeypatch, own):
+    """The bundle would not be used beside an own path, so it is not the reason, damaged or not."""
+    monkeypatch.setenv('PATCHTRACE_BUNDLE_DIR', str(exe))
+    (exe / 'backend' / 'manifest.json').write_text('{', encoding='utf-8')
+    window.settings.setValue(f'backend/{own}', str(tmp_path / 'own'))
+    errors = []
+    monkeypatch.setattr(window, 'setup', lambda: None)
+    monkeypatch.setattr(window, 'show_error', errors.append)
+    window.run_analysis()
+    assert errors == ['Configure the external Python executable and Ghidra directory in Setup.']
 
 
 def test_run_is_blocked_by_a_failing_fast_check(qtbot, window, exe, monkeypatch):

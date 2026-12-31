@@ -134,6 +134,93 @@ migrates: builder version 2, raw reader 3, PE inputs 2, tool inputs 2, advisory 
 (whether the code was cut is part of the inputs) give new file names, and an older release keeps using its own
 files. `search/1` is unchanged: the status `truncated` and the reason exist since the first version.
 
+## Words after tabs, control characters and written escapes (2026-12-30, builder version 6)
+
+A control or format character was indexed as its escape, so `<TAB>Show` was the word `tShow` and `Show` was reported
+as absent. In the full-text tables only, such a character (a newline kept in multi-line text excepted) is now a run of
+control characters that holds its code point: it separates words, and titles and snippets get the escaped form back.
+Names and signatures keep the escape. A written `\n`, `\t`, `\r`, `\xNN`, `\uNNNN` or `\UNNNNNNNN` (FLOSS display
+values, string literals in decompiled code) stays as it is, because a path such as `C:\new` is written the same way.
+
+Two other readings of the same text stand in columns of their own of `fts_text` and `fts_code`. A string or a note is
+copied whole; of code only the lines with a written escape are copied, each marked with `…` where the code goes on
+(in `shown` the whole code when it holds a control character itself).
+
+- `copies`: the text with written escapes as separators, so the word after one is found. This reads the path
+  `C:\table` as `C:` and `able` too, so an exclusion does not look here.
+- `shown`: the text as a result shows it, each escape (real or written, line breaks too) as a word of its own. That word
+  starts with a private-use character that no query can hold. Only query text that itself holds an escape, or the code of
+  a control character alone (`x1b`), is looked up here, with its escapes made into the same words.
+
+So the letter of an escape is never joined to the next word by the index: a string with `open` on a new line does not
+hold `nopen`, `nop` does not find it and `-nopen` does not remove it. Only an escape that the text itself has written
+out joins, as it does in the path.
+
+bm25 counts the words of all columns in the length of a text, also of a column with weight 0, so a text with these
+readings would rank as two or three times as long. The tables `rank_text` (title and body) and `rank_code` (body and
+identifiers) therefore hold the text alone, without a copy of it (`content=''`): what is found there has its bm25 from
+there. A text that only another reading finds has the bm25 of the wide table, in which `shown` weighs nothing
+(2026-12-30).
+
+A token that no text and no query can hold stands between two copies. So no phrase joins two of them, and a snippet is
+cut there: it is one run of the text in its own order. A result shows a line break in code as a space and in other
+text as `\n`.
+
+The query has one meaning: an escape in it is the characters that were typed. `\temp` looks for the word `temp` and
+for a shown `\temp`, never for the word `emp`. An exclusion removes a text that holds, or is shown with, what was
+typed. Letter case does not matter, also where a path part stands beside a shown escape (2026-12-30):
+`key:\tsystem\netdriver` finds the tab and `\NetDriver`, and `\u000e0041` finds the eight-digit `\U000e0041`. For
+this, each escape in a word or phrase is looked up both as an escape and as plain text, and one that can be the
+eight-digit form also as the four-digit one in front of a word: a text can hold `\u000aAdded` as such. A word or
+phrase with more than 256 readings (eight escapes, or five long ones) is looked up only as a result writes it, so there the
+letter case of an escape and of a path part that begins like one matters. An `\x`, `\u` or `\U` at the end of a word that is completed may be an escape typed in
+part or a path part (`\uac`); both are looked up. Any piece of a title or a snippet that holds a word, has no `"` and
+is not cut inside a word or an escape finds its result again when it is pasted in quotes. Here the start of a path
+part with n, t or r counts as an escape: from `C:\temp\tstart` with a tab before `start`, `\temp\tstart` finds the
+text again and `temp\tstart` does not. One limit: in code without control characters, a piece that starts directly
+after an escape and holds another one must lie in one line. `search-query/1` is unchanged.
+
+Mode `auto` completes the last word, but in `shown` not when it is one path part with one to three characters after
+its n, t or r (2026-12-30). `\nt` would find every text with a line break before a word with t, and those can come
+first: `shown` has no weight in bm25, but the ordering key compares bm25 only after the change class, the attention
+rank and the table. `interpreted_as`, and the panel when nothing is found, name the way out: `\nt*` (or mode `prefix`)
+does complete it, and those texts then stand where the ordering key puts them. A longer part (`\tExpo`) is completed:
+with four characters after the letter, a path part is hardly ever the start of a word that follows a line break or a
+tab.
+
+A filter on kind or side is applied to the documents that match the words. Before, SQLite could walk every document of
+the kind and ask the full-text table about each, and `Name* kind:function` timed out at 10,000 functions.
+
+## Addresses of digits only (2026-12-30)
+
+An unprefixed word of 5 to 16 digits is both a bare hex address, the form PatchTrace stores and shows, and a decimal
+number. Both readings are address identities and word alternates, and `interpreted_as` names both, after the filters
+and exclusions. It is never cut: its limit (2,000 characters) is above anything a query of 256 can make. A `0x` word and a
+word with a letter have one reading. `search-query/1` may now carry 16 identities and three word alternates (a number
+with a leading zero has three spellings besides its own).
+
+## Modes that do not read everything (2026-12-30)
+
+`no-results` is only given when the mode ran the query over every document of the requested groups that passes the
+filters. `exact` and `substring` compare names: when such a document has text outside the name tables, or the query
+cannot be run over names (substring: a word under 3 characters; exact: more than one word or phrase, or `*`), a
+search without hits is `partial` and each gap is a warning that starts with `Not searched: `. Name-only requests
+(`in:name`, or kinds whose documents have no other text) can still end as `no-results`. In substring mode a quoted
+phrase is one literal fragment; in exact mode it is compared with the whole folded name: the label, the indexed name
+(a label is cut at 200 characters) or, for an import, the name after `DLL!`. `similar` now compares words
+of names like `auto`, so a name that equals the query is a result. `words` and `similar` look for a `word*` in names
+too. A tier 2 result says which of the two it is: every query word is, or begins, a word of the name, or every query
+word lies inside the name. The planned `instr()` scan of other text is not built.
+
+## Addresses of function results (2026-12-30)
+
+A function, code and counterpart reference carries the RVA that the `fn` segment holds for that function (the builder
+computes it from the image base of its side); a function result whose record has no address takes the RVA of the
+indexed document. A search with a finished index opens no artifact. When there is no such RVA (no readable image base,
+or the query built no `fn` segment and none exists), `Locator.address` and `FunctionRef.address` (additive, optional)
+hold the recorded virtual address and every form shows it as `address 0x...`, never as an RVA. The CLI text shows the
+location of each hit.
+
 ## Saved and recent workflow amendment (2026-11-18)
 
 `search/saved_actions.py` supplies shared query preparation and existing-store
@@ -357,7 +444,7 @@ PairExpansion (resolved live per page, never stored): category; counterparts (Fu
 SearchHit (a lead): hit_id; tier; change_class; components; evidence<=6 + evidence_total; presence; expansion; rank_reasons (str..)
 CoverageEntry: group; kinds; side; status in {indexed,building,missing,unavailable,failed,truncated,not-applicable}; docs; reason<=200; digest16; built_utc
 SearchResult 'search/1': status in {ok,partial,no-results,too-broad,indexing,unsupported,stale,cancelled,error}; coverage; hits; total|None; total_capped; cursor;
-          interpreted_as<=300; suggestions (NameSuggestion: name, edits, locator); counterpart_hints (older, newer, edits, shared_words); warnings; index_key; timings_ms
+          interpreted_as<=2000; suggestions (NameSuggestion: name, edits, locator); counterpart_hints (older, newer, edits, shared_words); warnings; index_key; timings_ms
 SavedSearch 'search-saved/1' (enrichment kind, append-only rows): saved_id; op create|delete; name<=64; plan|None; of|None; created
 ```
 **Ordering key** (ascending; categorical or ordinal fields only, nothing is added or averaged): `(tier, change_class, -components, attention_rank|inf, table_id, bm25_native, casefold(title), side, rva, doc_id)`. Tier 0 exact identity (full folded name, address/RVA, CVE/KB/CWE/hash/GUID); 1 all terms are whole name words; 2 name prefix or substring; 3 non-name text (string, note, finding, advisory, cve, cwe, kb, build); 4 code text; suggestions are a separate list. Name-like kinds (function, import, export, capability and rule names) live in `fts_name` + `tri_name` and can reach tiers 0-2; `code` in `fts_code`; every other kind in `fts_text`. Change class 0: the pairing is not `unchanged`, or a string/capability delta is added/removed with comparable runs; 1: representation/location changed or changed without an attention row; 2: unchanged or unknown; 3: not function-related. `sort=change` swaps tier and change class. Leads group by pairing (`group=True`), so the two sides of a name hit are one row; bm25 is compared only inside one `table_id`.
@@ -378,8 +465,8 @@ SavedSearch 'search-saved/1' (enrichment kind, append-only rows): saved_id; op c
 |---|---|---|---|
 | `fts_name.raw` / `.words` | folded name (NFKC + casefold); words of raw + demangled + MSVC-light `Class::method` (flag `derived`, never shown as the name) | `unicode61 remove_diacritics 2` | splits `_ @ ? :` [F8]; CamelCase and digits split at index time |
 | `tri_name.name` | folded name | `trigram`, `detail=full` | mid-word fragments >=3 chars; quoted-phrase `MATCH` is literal [F7] |
-| `fts_code.body` / `.idents` | sanitized original decompiled text (NFC, case kept so `snippet()` shows real text); deduped split identifier words | `unicode61`, `detail=full` | `probe` finds `ProbeForRead`; constants stay whole tokens |
-| `fts_text.title` / `.body` | strings, notes, advisories (tags stripped), build facts, sanitized original | `unicode61`, `detail=full` | phrases keep adjacency; GUID/path tokens split on punctuation |
+| `fts_code.body` / `.copies` / `.shown` / `.idents` | sanitized original decompiled text (NFC, case kept so `snippet()` shows real text); deduped split identifier words | `unicode61`, `detail=full` | `probe` finds `ProbeForRead`; constants stay whole tokens |
+| `fts_text.title` / `.body` / `.copies` / `.shown` | strings, notes, advisories (tags stripped), build facts, sanitized original | `unicode61`, `detail=full` | phrases keep adjacency; GUID/path tokens split on punctuation |
 Compat-form folding (full-width, ligatures) applies to names only. Highlight spans for names come from a Python case-insensitive scan of the display text (no highlight when folding changes length, never a wrong one); code/text spans come from `snippet(..., char(2), char(3), ...)`. Optional ports extend `words` without changing the contract: a `DemangleProvider` (WBQ QW8) adds its display form to `fn.words`; `pe_overview/version_resources.py` (WBQ QW4) adds VERSIONINFO/manifest fields to the `pe` group as `build` documents.
 
 **Index sources** (every text is capped; display via `sanitize_text`):
@@ -532,3 +619,8 @@ Windows pitfalls (roadmap checklist plus search-specific): CRLF in goldens (`.gi
 8. Group leads by pairing by default? Default yes; `--no-group` and a toggle show raw evidence rows.
 9. Strings beyond 256 chars (tool evidence stores only `display_value`)? Default: search the stored prefix and flag `truncated` (done 2026-12-24, see the amendment above).
 10. Search for N-way series projects? Default: per pair project only; chain position appears in `PairExpansion.series` when `series.json` is present.
+
+## Reasons of listed rows (2026-12-30)
+
+A search of filters only keeps tier 3 for the order, but its reason is `listed by filter; no words searched` (additive
+reason code `browse`); a signature match says that the signature matched.

@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import partial
 
-from ..netutil import Cancelled, TooManyAbandoned, interruptible
+from ..netutil import Cancelled, TooManyAbandoned, declared_length, interruptible
 from . import limits
 from .contracts import SOURCE_URLS, KevError, KevPlan, https_host
 
@@ -103,6 +103,8 @@ def urllib_open(url: str, headers: Mapping[str, str], timeout: float) -> Respons
         return Response(build_director().open(request, timeout=timeout))
     except urllib.error.HTTPError as exc:
         return Response(exc)
+    except (ValueError, http.client.HTTPException):  # UnicodeEncodeError, InvalidURL: it echoes the URL
+        raise ConnectionError('invalid request') from None
     except urllib.error.URLError as exc:
         if isinstance(exc.reason, TimeoutError):
             raise TimeoutError('timed out') from None
@@ -136,17 +138,6 @@ def _retry_after(value: str | None, now: datetime) -> float | None:
     if when.tzinfo is None:
         return None
     return float(max(0, int((when - now).total_seconds()) + 1))
-
-
-def _declared_length(headers: Mapping[str, str]) -> int | None:
-    """The announced body size; ``None`` when the header is absent, not a plain number or overridden by chunking."""
-    if headers.get('Transfer-Encoding'):                       # the chunks carry the length; http.client ignores the header
-        return None
-    value = headers.get('Content-Length')
-    digits = value.strip() if isinstance(value, str) else ''
-    if not (digits.isascii() and digits.isdigit()):
-        return None
-    return int(digits) if len(digits) <= 12 else _HUGE
 
 
 @dataclass(frozen=True)
@@ -259,7 +250,7 @@ class KevTransport:
             raise KevError(NETWORK, 'the connection failed or timed out') from None
 
     def _read(self, response, cap: int, deadline: float) -> bytes:
-        declared = _declared_length(response.headers)
+        declared = declared_length(response.headers)
         if declared is not None and declared > cap:
             raise KevError(LIMIT, f'the file is larger than {cap // limits.MIB} MiB')
         data = bytearray()

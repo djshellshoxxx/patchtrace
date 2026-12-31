@@ -7,6 +7,8 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 TESTS = Path(__file__).resolve().parent
 ROOT = TESTS.parent
 sys.path[:0] = [str(ROOT), str(TESTS), str(ROOT / 'src')]
@@ -257,6 +259,52 @@ def test_g_u7_only_rows_supported_by_exactly_two_tier_b_atoms_form_a_class():
     assert rowgates.class_key(row(supports=bb('K05', 'K02', 'E-CFG', 'E-BODY'))) == 'K02+K05|E-BODY+E-CFG'
     assert rowgates.class_key(row(supports=(*bb(), basis('B', cls='E-DATA')))) is None
     assert rowgates.class_key(row(supports=(basis('A'), basis('B')))) is None
+
+
+def g6_mispaired(mispaired, *, flagged=('ghidriff',)):
+    """The first `mispaired` lineages pair the planted function with another one; `flagged` is what Ghidriff's own
+    match list says about the planted addresses (None: not recorded). The row then carries no Ghidriff flag."""
+    docs = g6_corpus()
+    pairs = []
+    for i, doc in enumerate(docs):
+        built = g6_pair(doc, legacy_false=5)
+        if i < mispaired:
+            built = g6_pair(doc, legacy_false=5, planted_legacy=False)
+            rows = [r.model_copy(update={'newer': (0x5200,), 'truth': 'wrong'}) if r.older == (0x1200,) else r
+                    for r in built.rows]
+            built = outcomes.collect_rows(rows, doc, legacy_tools=('ghidriff',))
+        pairs.append(built.model_copy(update={'planted_flagged': flagged}))
+    return gate(corpus_manifest.build(docs, {}), run(*pairs), 'G-U6')
+
+
+def test_g_u6_a_planted_function_paired_with_another_one_is_not_found():
+    every = g6_mispaired(LINEAGES)
+    tool = every.observed['per_tool']['ghidriff']
+    assert every.status == 'fail' and tool['recall_unified'] == 0 and tool['recall_legacy'] == 1.0
+    assert tool['mispaired'] == LINEAGES
+
+
+def test_g_u6_one_mispaired_function_that_the_legacy_tool_paired_right_fails():
+    one = g6_mispaired(1)
+    tool = one.observed['per_tool']['ghidriff']
+    assert one.status == 'fail' and tool['mispaired'] == 1
+    assert (tool['recall_unified'], tool['recall_legacy']) == (pytest.approx(29 / 30, abs=1e-4), 1.0)
+
+
+def test_g_u6_cannot_decide_when_the_legacy_hit_of_a_mispaired_function_was_not_recorded():
+    one = g6_mispaired(1, flagged=None)
+    assert one.status == 'insufficient-data' and one.observed['per_tool']['ghidriff']['recall_legacy'] is None
+    assert any('not recorded' in reason for reason in one.reasons)
+
+
+def test_collect_records_the_tools_that_flag_exactly_the_planted_addresses():
+    doc = g6_corpus(1)[0]
+    moved = stored((0x1200,), (0x5200,), match_id='m1')
+    got = outcomes.collect([moved], doc, flagged={'ghidriff': frozenset()},
+                           flagged_pairs={'ghidriff': frozenset({(0x1200, 0x1200)}), 'bindiff': frozenset({(0x1200, 0x5200)})})
+    assert got.planted_flagged == ('ghidriff',)
+    assert outcomes.load(outcomes.dump(run(got))).pairs[0].planted_flagged == ('ghidriff',)
+    assert outcomes.collect([moved], doc, flagged={'ghidriff': frozenset()}).planted_flagged is None
 
 
 # ---- the join of stored rows to the labels ------------------------------------------------------------------------------------

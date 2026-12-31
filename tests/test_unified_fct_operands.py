@@ -89,3 +89,57 @@ def test_an_unchanged_jcc_inside_a_block_body_adds_no_delta(tmp_path, shape):
     edit = CASES[shape][1]
     facts = run_facts(tmp_path, edit(image(items(shape, 'Z'))), edit(image(items(shape, 'Z'), f_rva=0x1100))).facts('f')
     assert facts.verdict == 'unchanged' and facts.deltas == ()
+
+
+def short_tail_call(fns, target='helper'):
+    """`f`'s last instruction, a tail call of 5 bytes, as GNU as writes it to a function that lies near: `EB
+    rel8`."""
+    by_name = {fn['name']: fn for fn in fns}
+    fn = by_name['f']
+    offset, _length, mnem, _imask, ops, flow = fn['insns'][-1]
+    raw = bytes((0xEB, by_name[target]['rva'] - (fn['rva'] + offset + 2)))
+    fn['raw'] = fn['raw'][:2 * offset] + raw.hex()
+    fn['insns'][-1] = [offset, 2, mnem, 'ff00', [[ops[0][0], '00ff', *ops[0][2:]]], flow]
+    fn['ranges'], fn['blocks'][-1][1] = [[fn['rva'], offset + 2]], fn['blocks'][-1][1] - 3
+    return fns
+
+
+def near(target='helper'):
+    return image([('mov_ri', 'EAX', 1), ('tail_call', target)], f_rva=0x11e0)
+
+
+@pytest.mark.parametrize('flip', [False, True], ids=['longer', 'shorter'])
+def test_a_tail_call_with_another_encoding_names_its_reason(tmp_path, flip):
+    """The callee moved out of reach of the 2-byte form (COMP-6). The row was `review` with no change class at
+    all."""
+    builds = [short_tail_call(near()), near()]
+    judged = run_facts(tmp_path, *(builds[::-1] if flip else builds))['f']
+    facts, (delta,) = judged.facts, judged.facts.deltas
+    assert (facts.verdict, facts.proof, facts.targets) == ('review', None, (1, 0, 0))
+    assert judged.classes == ('layout-only',)
+    texts = ['JMP 0x180001200 (2 bytes)', 'JMP 0x180001200 (5 bytes)']
+    assert [delta.old, delta.new] == (texts[::-1] if flip else texts)
+    assert delta.older_rva == delta.newer_rva == 0x11e5
+    states = dict(facts.channels)
+    assert delta.channel == 'C1' and states['C1'] == 'differs' and states['C2'] == states['C4'] == 'equal'
+
+
+def test_a_tail_call_to_another_function_is_no_layout_change(tmp_path):
+    """The encoding differs too, and the callee is the reason that counts."""
+    facts = run_facts(tmp_path, short_tail_call(near()), near('other')).facts('f')
+    assert facts.verdict in SAFE and {d.cls for d in facts.deltas} == {'callee'}
+
+
+def test_a_tail_call_with_an_unknown_target_claims_nothing(tmp_path):
+    """Nothing says that the two callees are the same function: the reason is the unmapped address."""
+    new = near()
+    new[1]['insns'][0][4][1][2], new[1]['raw'] = [['scalar', 7]], 'b807000000c3'
+    judged = run_facts(tmp_path, short_tail_call(near()), new, names=('f',))['f']
+    assert judged.facts.targets == (0, 1, 0) and judged.facts.verdict == 'review'
+    assert 'layout-only' not in judged.classes and [d.channel for d in judged.facts.deltas] == ['C4']
+
+
+def test_a_moved_tail_call_with_the_same_encoding_adds_no_delta(tmp_path):
+    items = [('mov_ri', 'EAX', 1), ('tail_call', 'helper')]
+    facts = run_facts(tmp_path, image(items), image(items, f_rva=0x1100)).facts('f')
+    assert facts.verdict == 'cosmetic' and facts.deltas == ()

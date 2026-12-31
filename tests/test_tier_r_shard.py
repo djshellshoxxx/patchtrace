@@ -14,6 +14,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from tools.calibration import ci_summary as C  # noqa: E402
 from tools.calibration.tier_r import shard as S  # noqa: E402
 from tools.calibration.tier_r.contracts import load_report  # noqa: E402
 from tools.calibration.tier_r.schemas import example_recipes, example_report  # noqa: E402
@@ -506,3 +507,57 @@ def test_cli_merge_missing_shard_exit_code(tree, tmp_path):
     plan, out = shard_dir(tree, tmp_path)
     next(iter(sorted(out.glob('shard-*.json')))).unlink()
     assert S.main(['merge', '--in', str(out), '--out', str(tmp_path / 'm')]) == 2
+
+
+@pytest.mark.parametrize(('case_status', 'failures'), [('timeout', 1), ('failed', 1), ('blocked', 0)])
+def test_an_evaluation_that_did_not_finish_in_one_shard_is_never_an_ok_engine(case_status, failures):
+    """The shard keeps no report of such an evaluation: the engine row and the CI table still have to show it."""
+    done = {'id': 'evaluate:rz-diff', 'status': 'ok', 'reason': None, 'digest': None}
+    lost = {'id': 'evaluate:rz-diff', 'status': case_status, 'reason': 'no result within 900s', 'digest': None}
+    second = shard_doc(1, [], cases=[lost])
+    second['labels'] = [{'pair_id': f'lost-{i}', 'stratum': 'authored'} for i in range(20)]
+    second['shard_sha256'] = S.digest(second, 'shard_sha256')
+    docs = [shard_doc(0, [make_report('rz-diff', 'a')], cases=[done]), second]
+    report, prov = S.merge(docs)
+    [engine] = report['engines']
+    assert engine['status'] == 'partial' and engine['failures'] == failures and engine['runs'] == 1
+    assert 'shard 1' in engine['reason'] and 'no result within 900s' in engine['reason']
+    assert '| rz-diff | partial |' in S.render_markdown(report, prov)
+    summary = C._status_document(docs)
+    [row] = summary['engines']
+    lost_as = 'blocked' if case_status == 'blocked' else 'failed'
+    assert (row['attempted'], row['completed'], row[lost_as]) == (21, 1, 20)
+    assert {s['stratum']: s['attempted'] for s in row['strata']}['authored'] == 21
+    assert any('below 90%' in w for w in summary['warnings'])
+
+
+@pytest.mark.parametrize(('rc', 'status'), [(0, 'ok'), (0, 'skipped'), (1, 'ok')])
+def test_an_evaluation_that_ends_without_a_report_the_shard_can_take_is_never_an_ok_engine(tree, tmp_path, rc, status):
+    """A report over the size cap, unreadable or outside the scratch store leaves the pairs unscored."""
+    plan = plan_for(tree)
+
+    def runner(argv, timeout, env):
+        if argv[3] == 'evaluate':
+            missing = str(tmp_path / 'outside-the-scratch.json')
+            return rc, json.dumps({'command': 'evaluate', 'status': status, 'report': missing}), None
+        return fake_runner(argv, timeout, env)
+
+    docs = [S.run_shard(plan, shard['shard'], runner=runner, log=lambda _: None) for shard in plan['shards']]
+    report, prov = S.merge(docs)
+    assert report['engines'] and all(e['status'] == 'failed' and e['runs'] == 0 and e['reason'] for e in report['engines'])
+    summary = C._status_document(docs)
+    assert all(row['completed'] == 0 and row['attempted'] == row['failed'] > 0 for row in summary['engines'])
+
+
+@pytest.mark.parametrize(('case_status', 'lost_as'), [('ok', 'failed'), ('findings', 'failed'), ('skipped', 'blocked')])
+def test_a_shard_file_with_a_finished_evaluation_and_no_report_counts_its_pairs_as_lost(case_status, lost_as):
+    lost = {'id': 'evaluate:rz-diff', 'status': case_status, 'reason': None, 'digest': None}
+    second = shard_doc(1, [], cases=[lost])
+    second['labels'] = [{'pair_id': f'lost-{i}', 'stratum': 'authored'} for i in range(20)]
+    second['shard_sha256'] = S.digest(second, 'shard_sha256')
+    docs = [shard_doc(0, [make_report('rz-diff', 'a')]), second]
+    report, _ = S.merge(docs)
+    [engine] = report['engines']
+    assert engine['status'] == 'partial' and 'left no report' in engine['reason']
+    [row] = C._status_document(docs)['engines']
+    assert (row['attempted'], row['completed'], row[lost_as]) == (21, 1, 20)

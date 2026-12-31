@@ -864,6 +864,26 @@ def test_load_stays_light_per_row(tmp_path):
     assert len({id(r.source_ids) for r in vm.rows}) == 1
 
 
+def test_the_view_model_says_which_function_is_which_from_the_rows_that_may_map_a_target(tmp_path):
+    """Only a matched 1:1 row with a support of tier A or M does (05 s2.7); a pair that rests on the ladder
+    alone, by the bodies or the calls, is told apart from one that another source supports."""
+    def row(rva, *sources):
+        return pair(f'f{rva:x}', rva, atoms=[
+            atom(source, step, cls=cls, older=rva, newer=rva + 0x80) for source, step, cls in sources])
+    body, call = ('pt-ladder', 'L1', 'E-BODY'), ('pt-ladder', 'L7', 'E-CALL')
+    name = 'ghidriff', 'SymbolsHash', 'E-NAME'
+    tentative = pair('t', 0x5000, decision='tentative', atoms=[atom(tier='B', older=0x5000, newer=0x5080)])
+    group = make_row([(0x6000, 'a'), (0x6010, 'b')], [(0x6080, 'a')], decision='ambiguous',
+                     materiality='not-applicable')
+    rows = [row(0x1000, body), row(0x2000, body, call), row(0x3000, name), row(0x4000, body, name),
+            tentative, group, contested_row(0x7000, 0x7080)]
+    vm = load(publish(tmp_path / 'pairs', rows,
+                      sources=[source_ref('ghidriff'), source_ref('bindiff'), source_ref('pt-ladder')]))
+    assert vm.function_pairs.newer_of == {rva: rva + 0x80 for rva in (0x1000, 0x2000, 0x3000, 0x4000)}
+    assert vm.function_pairs.older_of == {rva + 0x80: rva for rva in (0x1000, 0x2000, 0x3000, 0x4000)}
+    assert vm.function_pairs.ladder_only == {0x1000, 0x2000}
+
+
 # --- the owner thread: a request from a project ---------------------------------------------------------------------------------------------
 
 

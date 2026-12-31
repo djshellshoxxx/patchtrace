@@ -302,3 +302,36 @@ def test_ser3_split_that_includes_the_chain_end_is_inferred_not_contradicted():
     d = PairBuilder(H[0], H[2])
     d.rel('split', older=[fn('f', 0x1000)], newer=[fn('f', 0x1002), fn('g', 0x5000)], match_types=())
     assert extract_chains(H[:3], built, d.build())[0][0].status == 'inferred'
+
+
+def events_over(*hops):
+    """One function over the builds. A hop is (old code, new code) of a modified pair, or None for unchanged."""
+    ps = pairs(len(hops) + 1)
+    table = []
+    for p, hop in zip(ps, hops, strict=True):
+        if hop is not None:
+            p.one(fn('f', 1, hop[0]), fn('f', 1, hop[1]))
+        table.append(None if hop is not None else raw({1: [(1, ['SymbolsHash'])]}))
+    [chain] = extract_chains(H[:len(hops) + 1], [p.build() for p in ps], raw_matches=table)[0]
+    return [(e.kind, e.ordinal, e.detail) for e in chain.events]
+
+
+@pytest.mark.parametrize('hops', [
+    (('a', 'b'), None, None, ('b', 'c')),          # builds 1 to 3 hold the same code: nothing went back
+    (('a', 'b'), None, ('b', 'c')),
+    (('a', 'b'), None, None),
+    (('a', 'b'), None, None, ('b', None)),
+])
+def test_unchanged_hops_keep_the_code_and_are_no_revert(hops):
+    assert events_over(*hops) == []
+
+
+@pytest.mark.parametrize('hops, expected', [
+    ((('a', 'b'), None, None, ('b', 'a')), [(4, 0)]),
+    ((('a', 'b'), ('b', 'a')), [(2, 0)]),
+    ((('a', 'b'), ('b', 'a'), None, None), [(2, 0)]),
+    ((('a', None), (None, 'a')), [(2, 0)]),          # a change without stored code is still a change
+    ((('a', 'b'), ('b', None), None), []),
+])
+def test_revert_across_unchanged_hops_and_missing_code(hops, expected):
+    assert events_over(*hops) == [('reverted', at, f'code text equals build {of}') for at, of in expected]

@@ -19,7 +19,8 @@ HOSTILE = json.loads((FIXTURES / 'hostile.json').read_text(encoding='utf-8'))
 ANY_TEXT = st.text(alphabet=st.characters(exclude_categories=()), max_size=300)
 FRAGMENTS = ['a', 'ab', 'copy', 'mem*', '-x', '-', '*', '"', '"p q"', 'kind:string', 'kind:', 'side:newer', 'is:added',
              'in:code', 'scope:changed', 'CVE-2024-1234', '0x140001a40', '1400', 'NEAR(', 'OR', 'AND', 'NOT', '(', ')',
-             '^', '{', '}', ':', 'raw:x', "'", '%', '\\', 'std::v', 'é', '中', '\ud800', '\x00', 'é']
+             '^', '{', '}', ':', 'raw:x', "'", '%', '\\', '\\nop', '-\\temp', 'a\\x0',
+             'k:\\tS\\Nd\\u', 'x1b', 'std::v', 'é', '中', '\ud800', '\x00', 'é']
 GRAMMAR_TEXT = st.lists(st.sampled_from(FRAGMENTS), max_size=12).map(' '.join)
 _DB: dict[str, sqlite3.Connection] = {}
 
@@ -31,8 +32,8 @@ def _tables() -> sqlite3.Connection:
         tok = "tokenize='unicode61 remove_diacritics 2'"
         db.execute(f'CREATE VIRTUAL TABLE fts_name USING fts5(raw, words, {tok})')
         db.execute("CREATE VIRTUAL TABLE tri_name USING fts5(name, tokenize='trigram')")
-        db.execute(f'CREATE VIRTUAL TABLE fts_code USING fts5(body, idents, {tok})')
-        db.execute(f'CREATE VIRTUAL TABLE fts_text USING fts5(title, body, {tok})')
+        db.execute(f'CREATE VIRTUAL TABLE fts_code USING fts5(body, copies, shown, idents, {tok})')
+        db.execute(f'CREATE VIRTUAL TABLE fts_text USING fts5(title, body, copies, shown, {tok})')
         for i, name in enumerate(['RtlCopyMemory', 'ProbeForRead', 'FUN_140001a40', 'École', 'std::vector<int>']):
             db.execute('INSERT INTO fts_name(rowid, raw, words) VALUES (?, ?, ?)', (i, name.casefold(), name_words(name)))
             db.execute('INSERT INTO tri_name(rowid, name) VALUES (?, ?)', (i, name.casefold()))

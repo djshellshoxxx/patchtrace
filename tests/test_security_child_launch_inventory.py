@@ -287,6 +287,83 @@ def test_frozen_flag_marks_exactly_the_frozen_files():
                                                                  if k.split('::')[0] in FROZEN_FILES}
 
 
+# ---- the bundled runtime -------------------------------------------------------------------------------------------
+
+OWN = 'the interpreter that PatchTrace itself runs on'
+TOOL = 'a tool of its own, which gets no Python, Java or Ghidra'
+# Every launch site: the functions that check a bundled runtime before it is started or handed to the child
+# (docs/specs/runtime-discovery.md), or why the site starts none. A new site fails until it is classified.
+BUNDLE_CHECK: dict[str, tuple[str, ...] | str] = {
+    'backend.py::_java_version': ('backend.py::_bundle_line', 'ui.py::MainWindow.run_analysis.compare',
+                                  'series_run.py::run_pair', 'compare_cli.py::_refuse_damaged_bundle',
+                                  'backend_cli.py::_selftest'),
+    'backend.py::_probe_backend': ('backend.py::_bundle_line', 'ui.py::MainWindow.run_analysis.compare',
+                                   'series_run.py::run_pair', 'compare_cli.py::_refuse_damaged_bundle',
+                                   'backend_cli.py::_selftest'),
+    'backend.py::run_comparison': ('ui.py::MainWindow.run_analysis.compare', 'series_run.py::run_pair',
+                                   'compare_cli.py::_refuse_damaged_bundle', 'backend_cli.py::_selftest'),
+    'buildinfo.py::_git': TOOL,
+    'intelligence/tools/process.py::execute': ('intelligence/tools/capa.py::require_runtime',),
+    'rules/runner.py::_run': OWN,
+    'secondary/bindiff_probe.py::_run': TOOL,
+    'secondary/bindiff_run.py::execute': TOOL,
+    'secondary/binexport_run.py::accept_binexport': OWN,
+    'secondary/registry.py::RzDiffAdapter.run': TOOL,
+    'secondary/rzdiff.py::probe': TOOL,
+    'secondary/rzdiff.py::run_rzdiff': TOOL,
+    'unified/extract/runner.py::_spawn': ('unified/pipeline.py::_decompile',
+                                          'unified/extract/runner.py::_require_sound_bundle'),
+    'unified/extract/runner.py::self_check': ('unified/extract/runner.py::_require_sound_bundle',),
+    'unified/pipeline.py::_spawn': OWN,
+}
+CHECKS = frozenset({'require_bundle_ok', 'require_paths_ok', 'check_configured_bundle', 'check_bundle'})
+# The functions that start a runtime, and everything in the product that calls them.
+RUNTIME_CALLERS = {
+    'run_comparison': {'ui.py::MainWindow.run_analysis.compare', 'series_run.py::run_pair', 'compare_cli.py::_run',
+                       'backend_cli.py::_run_selftest'},
+    '_probe_backend': {'backend.py::diagnose', 'backend.py::run_comparison'},
+    '_java_version': {'backend.py::_java_line', 'backend.py::_open_raw_cache'},
+    '_java_line': {'backend.py::diagnose'},
+    'decompile_side': {'unified/pipeline.py::_decompile'},
+    'extract_side': set(),      # called by tools/live_unified_check.py only
+    '_require_sound_bundle': {'unified/extract/runner.py::extract_side', 'unified/extract/runner.py::self_check'},
+    'require_runtime': {'intelligence/tools/capa.py::_probe', 'intelligence/tools/runner.py::run_job'},
+}
+
+
+@cache
+def product_calls() -> dict[str, frozenset[str]]:
+    """Function -> the names it calls itself (a nested function has its own entry)."""
+    calls: dict[str, frozenset[str]] = {}
+
+    def visit(node: ast.AST, scope: str) -> None:
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+                visit(child, f'{scope}{"" if scope.endswith("::") else "."}{child.name}')
+                continue
+            if isinstance(child, ast.Call):
+                func = child.func
+                name = func.id if isinstance(func, ast.Name) else func.attr if isinstance(func, ast.Attribute) else ''
+                calls[scope] = calls.get(scope, frozenset()) | {name}
+            visit(child, scope)
+
+    for path in sorted(SRC.rglob('*.py')):
+        visit(ast.parse(path.read_text(encoding='utf-8')), f'{path.relative_to(SRC).as_posix()}::')
+    return calls
+
+
+def test_every_launch_site_says_who_checks_a_bundled_runtime():
+    assert set(BUNDLE_CHECK) == set(INVENTORY)
+    for site, checked in BUNDLE_CHECK.items():
+        for function in checked if isinstance(checked, tuple) else ():
+            assert product_calls().get(function, frozenset()) & CHECKS, (site, function)
+
+
+@pytest.mark.parametrize('name', list(RUNTIME_CALLERS))
+def test_nothing_else_in_the_product_starts_a_runtime(name):
+    assert {function for function, called in product_calls().items() if name in called} == RUNTIME_CALLERS[name]
+
+
 # ---- allow-list builders -------------------------------------------------------------------------------------------
 
 SENTINELS = ('GH_TOKEN', 'NVD_API_KEY', 'OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'AWS_SECRET_ACCESS_KEY', 'HTTPS_PROXY',

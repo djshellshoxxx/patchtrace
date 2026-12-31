@@ -40,13 +40,14 @@ def encode_instructions(records: Iterable[Sequence]) -> bytes:
     return compress(payload.encode('ascii'))
 
 
-def decode_instructions(blob: bytes, limit: int = MAX_BLOB) -> list[Insn]:
+def decode_instructions(blob: bytes, limit: int = MAX_BLOB, *, first: int | None = None) -> list[Insn]:
+    """The instructions of one function, or only its `first` ones; the others are then neither built nor checked."""
     try:
         document = json.loads(decompress(blob, limit))
         if not isinstance(document, list) or not document or document[0] != INS_VERSION:
             raise ValueError('version')
         out = []
-        for rva, raw_hex, mnem, flags, flow, ops in document[1:]:
+        for rva, raw_hex, mnem, flags, flow, ops in document[1:None if first is None else first + 1]:
             out.append(Insn(rva, bytes.fromhex(raw_hex), mnem, flags, flow,
                             tuple(Op(vk, optype, value, offset, length, tuple(regs))
                                   for vk, optype, value, offset, length, regs in ops)))

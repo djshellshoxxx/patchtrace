@@ -12,6 +12,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Literal
 
+from ..enrichment.identity import parse_address
 from ..models import FunctionMatch
 from ..secondary.reconcile import _endpoints
 from .contracts import DiaphoraMatch, DiaphoraMatchSet
@@ -53,6 +54,9 @@ def reconcile(matches: Iterable[FunctionMatch], diaphora: DiaphoraMatchSet) -> B
     for match in matches:
         ends = _endpoints(match)
         if ends is None or ends[0] is None or ends[1] is None:
+            # Rows at an address of this match belong to it; they are not Diaphora's alone.
+            for records, index in ((match.older, by_older), (match.newer, by_newer)):
+                used.update(id(r) for f in records for r in index.get(parse_address(f.address), []))
             rows.append(BridgeRow(match.id, 'not-comparable', None, None, (),
                                   'Ghidriff match is one-sided, many-to-many or has an unparsable address'))
             continue

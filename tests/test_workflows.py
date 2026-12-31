@@ -67,8 +67,8 @@ QA_WORKFLOW = WORKFLOWS[0].parent / 'qa-windows.yml'
 def test_qa_workflow_runs_the_qt_gate_at_20x_on_linux_and_5x_on_windows():
     text = QA_WORKFLOW.read_text(encoding='utf-8')
     assert re.search(r'os: ubuntu-latest\s+repeat: 20', text) and re.search(r'os: windows-latest\s+repeat: 5', text)
-    assert 'python tools/qt_gate.py --repeat ${{ matrix.repeat }} --shard ${{ matrix.shard }}' in text
-    for os, repeat, count in (('ubuntu-latest', 20, 6), ('windows-latest', 5, 2)):
+    assert 'python tools/qt_gate.py --repeat ${{ matrix.repeat }} --shard ${{ matrix.shard }} --processes 2' in text
+    for os, repeat, count in (('ubuntu-latest', 20, 4), ('windows-latest', 5, 2)):
         found = re.findall(rf'os: {os}\s+repeat: (\d+)\s+shard: (\d/\d)', text)
         assert found == [(str(repeat), f'{k}/{count}') for k in range(1, count + 1)]
 

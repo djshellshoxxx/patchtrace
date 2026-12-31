@@ -71,3 +71,13 @@ def test_direct_opener_dispatches_https(monkeypatch, _name, open_url, _error, _c
     response = open_url(valid)
     response.close()
     assert opener.urls == [(valid, 1)] and opener.response.closed
+
+
+@pytest.mark.parametrize('_name,open_url,_error,_code,valid', OPENERS, ids=[item[0] for item in OPENERS])
+def test_a_url_that_cannot_be_sent_is_a_connection_error(monkeypatch, _name, open_url, _error, _code, valid):
+    """Every caller maps OSError to its own typed failure; UnicodeEncodeError is a ValueError and escapes."""
+    monkeypatch.setattr('socket.create_connection', lambda *_a, **_k: pytest.fail('a socket was opened'))
+    for path in ('/r\u00e9sum\u00e9', '/a b'):
+        with pytest.raises(ConnectionError) as caught:
+            open_url(valid + path)
+        assert path not in str(caught.value) and caught.value.__suppress_context__

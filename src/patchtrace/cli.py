@@ -108,7 +108,10 @@ def _parser(argv=()) -> argparse.ArgumentParser:
     corr.add_argument('--consent-providers', default='', help='comma list, e.g. nvd,msrc; must match --providers')
     corr.add_argument('--providers', default=None, help='comma list (default: profile cve_providers, else nvd,msrc)')
     corr.add_argument('--api-key-env', default='', help='environment variable holding an NVD API key')
-    corr.add_argument('--save-snapshot', type=Path, help='write normalized snapshots to this JSON file')
+    corr.add_argument('--save-snapshot', type=Path, metavar='FILE',
+                      help='write the snapshots of the --cve arguments, and no others, to this new JSON file')
+    corr.add_argument('--overwrite', action='store_true',
+                      help='let --save-snapshot replace an existing file; all that it holds is lost')
     corr.add_argument('--run')
     corr.add_argument('--dry-run', action='store_true')
 
@@ -413,7 +416,7 @@ def _normalize_available(cve, cve_id: str, bodies: dict, now: str, warnings: lis
 
 
 def cmd_correlate(args, cancel) -> int:
-
+    from . import output_file
     from .enrichment import cve
     from .enrichment.contracts import CveSnapshot, EnrichmentError
     from .enrichment.pipeline import PipelineOptions
@@ -446,7 +449,9 @@ def cmd_correlate(args, cancel) -> int:
             raise CliError(ENVIRONMENT, '--fetch requires --consent-providers naming exactly the providers used')
         try:
             plan = intelligence.plan_requests(sorted(requested), providers)
-        except EnrichmentError as exc:
+            if args.save_snapshot:  # a refusal after the fetch would waste the requests
+                output_file.check_target(args.save_snapshot, overwrite=args.overwrite)
+        except (EnrichmentError, output_file.OutputRefused) as exc:
             raise CliError(ENVIRONMENT, str(exc)) from None
         previewed_urls = []
         for request in plan:
@@ -497,8 +502,14 @@ def cmd_correlate(args, cancel) -> int:
     missing = requested - {s.cve_id for s in snapshots}
     warnings += [f'{c}: no snapshot available; base ranking retained' for c in sorted(missing)]
     if args.save_snapshot and snapshots:
-        args.save_snapshot.write_text(json.dumps([s.model_dump(mode='json') for s in snapshots], indent=2),
-                                      encoding='utf-8')
+        document = json.dumps([s.model_dump(mode='json') for s in snapshots], indent=2)
+        try:
+            output_file.write_file(args.save_snapshot, document.encode('utf-8'), overwrite=args.overwrite)
+        except output_file.OutputRefused as exc:
+            raise CliError(ENVIRONMENT, str(exc)) from None
+        except OSError as exc:
+            reason = exc.strerror or type(exc).__name__
+            raise CliError(RUNTIME, f'cannot write {args.save_snapshot}: {reason}') from None
     options = PipelineOptions(run_id=args.run, snapshots=tuple(snapshots)) if profile is None else PipelineOptions(
         config=profile.ranking_config(), feature_ids=profile.feature_filter(), run_id=args.run,
         snapshots=tuple(snapshots), max_age_days=profile.snapshot_max_age_days)
@@ -659,39 +670,12 @@ def _nway_error(exc) -> CliError:
     return CliError(ENVIRONMENT, str(exc))
 
 
-def _run_pair(config, path: Path, cancel) -> str | None:
-    """Run one pair through the same backend/apply path the desktop uses; return an error or None."""
-    from .backend import quarantine_failed_run, run_comparison
-    from .cli_backend_progress import CliBackendProgress
-    service = _open(path)
-    try:
-        if any(run.status in {'completed', 'identical'} for run in service.project.runs):
-            return None  # reuse the existing directional result
-        snapshot = service.project.model_copy(deep=True)
-        listener = CliBackendProgress(lambda event: print(f'{path.name}: {event.stage}: {event.message}',
-                                                         file=sys.stderr))
-        raw_path, run = run_comparison(config, snapshot, service.root, cancel, listener)
-        if run.status == 'completed':
-            try:
-                if cancel.is_set():
-                    raise ValueError('PT-CANCEL: cancelled before normalization')
-                service.apply_import(service.prepare_analysis(raw_path, run))
-                return None
-            except Exception as exc:
-                run = quarantine_failed_run(service.root, run, str(exc))
-                if cancel.is_set():
-                    run = run.model_copy(update={'status': 'cancelled'})
-        service.record_terminal_run(run)
-        return None if run.status == 'identical' else (run.error or f'comparison {run.status}')
-    finally:
-        service.close()
-
-
 def _chain_row(chain, series, stale) -> dict:
     return chain.model_dump(mode='json') | {'stale': stale.chain_stale(chain, len(series.builds) - 1)}
 
 
 def cmd_series(args, cancel) -> int:
+    from . import series_run
     from .nway import series as store
     from .nway.contracts import NwayError
     command = f'series {args.action}'
@@ -700,11 +684,13 @@ def cmd_series(args, cancel) -> int:
         config = None
         if args.run:
             from .backend import BackendConfig
+            from .runtime_discovery import bundle_config
             if not args.python or not args.ghidra_dir:
                 raise CliError(ENVIRONMENT, '--run requires --python and --ghidra-dir')
-            config = BackendConfig(python_executable=args.python, ghidra_dir=args.ghidra_dir,
-                                   timeout_seconds=args.timeout, **symbol_args.backend_kwargs(args),
-                                   cache_dir=str(args.cache_dir.resolve()) if args.cache_dir else '')
+            config = bundle_config(BackendConfig(
+                python_executable=args.python, ghidra_dir=args.ghidra_dir, timeout_seconds=args.timeout,
+                **symbol_args.backend_kwargs(args),
+                cache_dir=str(args.cache_dir.resolve()) if args.cache_dir else ''))
         elif args.python or args.ghidra_dir or args.cache_dir or symbol_args.given(args):
             raise CliError(ENVIRONMENT, '--python/--ghidra-dir/--cache-dir apply only with --run')
         try:
@@ -717,7 +703,7 @@ def cmd_series(args, cancel) -> int:
             for path in [*plan.pair_paths, *([plan.direct_path] if plan.direct_path else [])]:
                 if cancel.is_set():
                     raise CliError(CANCELLED, 'cancelled; completed pair results are preserved')
-                error = _run_pair(config, path, cancel)
+                error = series_run.run_pair(config, path, cancel)
                 if error:
                     failed = True
                     warnings.append(f'{path.name}: {error}')

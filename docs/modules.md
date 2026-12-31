@@ -1,5 +1,80 @@
 # Module index
 
+## Exception tables, look-alike cleanups, reviews in the window and untrusted text (2026-12-31)
+
+- `unified/ir/cxxeh.py` (new, pure): the tables of the Microsoft C++ exception handlers, forms 3 (`FuncInfo`) and 4 (compressed), bounded; digests
+  of the tables, places, types and targets; `part_place` counts a place by `.pdata` part. `03-extraction.md` s12.6; ingest revision 10.
+  `tests/test_unified_cxx_tables.py`, `tests/test_unified_cxx_reader.py`, fixtures `tests/unified_cxx_builder.py`.
+- `unified/facts/samecode.py` (new, pure): `SameCode` compares two functions that no row pairs, with everything that they lead to
+  (`Side`, `Unwinding`; at most `MAX_NESTED` steps deep, `MAX_WORK` per run, `MAX_HELD` characters of documents).
+  `05-fusion-and-noise.md` s2.5; `tests/test_unified_same_code.py`.
+- `unified/ir/switches.py` (new, pure): the jump tables of computed jumps, read from the image with evidence from the analysed code
+  (`Switch.tables`, `Switch.sure`, `settle`); `unified/ir/index_bound.py` (new, pure): how many cases the code in front of the jump
+  allows (`Walk`). `BlockRow.tables` and `BlockRow.sure` hold them, and `facts/layout.py` compares them entry by entry. A table is
+  not cut at one that a part of the same function can read, and a choice between constants has no table (`BlockRow.chosen`).
+  `03-extraction.md` s12.10; ingest revision 10. `tests/test_unified_switch_*.py`.
+- `unified/ir/parts.py` (new, pure): which functions of the `.pdata` are parts of one, such as `f` and its `f.cold`, by the direct jumps
+  between them, their stack frames (`operands.stack_frame`) and where their computed jumps can lead (`switches.reached`). The labels
+  that one part names count for the rows of the others (`ingest._labels_of_parts`). `03-extraction.md` s12.10, *Parts of a function*;
+  `tests/test_unified_switch_parts.py`, `tests/test_unified_switch_cold.py`, `tests/test_unified_switch_last_look.py`.
+- `datamap.references` returns `Leads`: the references of a function and, by the jump, where each entry of its jump tables leads
+  (`paired_rows`, `paired_cases`). Two look-alike functions that differ only in the order of their cases are not taken for the same
+  code (`05-fusion-and-noise.md` s2.5, s2.7 rule 5). `tests/test_unified_look_alike_switch.py`,
+  `tests/test_unified_look_alike_own_jumps.py`, `tests/test_unified_unpaired_callee.py`.
+- `unified/ir/labels.py` (new, pure): arrays that hold addresses of a function's own code and that no known jump reads. They are
+  compared entry by entry, and a difference is `switch-not-compared`, never a claim (`03-extraction.md` s12.10,
+  `05-fusion-and-noise.md` s2.5). `tests/test_unified_switch_labels.py`.
+- Which function a call reaches (C4, `facts/irchannels.py`): `SAME`, `NAMED`, `ROW`, `LOOK_ALIKE`, `OTHER`, the surest answer first.
+  A callee that nobody knows is left open and claims no change. `TargetMap.names_tell_apart` and `refer_to_the_same` read what
+  look-alike wrappers refer to, `unpaired_look_alikes` and `undecided` say that nothing decides, and `has_row` knows a matched row
+  that maps nothing. The functions that reach another one only through jump thunks without a row contradict and never confirm
+  (`_add_votes_of_jumps`, `_called_elsewhere`). `channels.loose_pairs` lists the rows that map nothing with the one pair they rest on.
+  `05-fusion-and-noise.md` s7, "Calls", "Open callees" and "Names decide"; `tests/test_unified_named_callees.py`,
+  `tests/test_unified_callee_claims.py`, `tests/test_unified_call_deltas.py`.
+- `unified/ladder/lookalikes.py` (new, pure): `calls_fit_another` keeps two look-alikes apart that call another import or function
+  while an open look-alike fits (`ladder/8`). `04-matching-pipeline.md` s5.
+- `unified/pair_targets.py` (new, pure): what the addresses in the disassembly of a pair stand for (`Functions.target`, `same`, `names`;
+  `line_values`, `line_targets`; `References` with `names`, `calls`, `unknown`). `unified/pair_text.py` marks a line pair that reads the
+  same and refers to different things, and the status line counts what nothing confirms (`NOT_CONFIRMED`). `facts/operands.py`
+  `with_note`, `string_notes`, `name_notes`, `target_notes`: a delta names the strings and functions behind equal instruction texts
+  (C2 5, C4 3, C5 2). `07-ui-and-cli.md` s13, `05-fusion-and-noise.md` s2.2; `tests/test_unified_pair_text.py`,
+  `tests/test_unified_operands.py`, `tests/test_ui_unified_code.py`.
+- `unified/facts/eh.py`: EH-EQ 3 compares these tables and the filters of scope records; `eh_evidence` gives the reason (`REASONS`,
+  sentences in `read_text.EH_REASON_TEXT`) why it is unknown. `tests/test_unified_eh_reasons.py`, `tests/test_unified_layout_eh.py`.
+- `unified/facts/fnview.py`: `Places` and `spans`, where an address lies in a function of several parts; datamap 6 uses them, and
+  `datamap.references` finds the addresses and callees without a reference row.
+- `output_file.py` (new, pure): writes one file completely or not at all and never replaces a different one unless told to
+  (`check_target`, `write_file`, `OutputRefused`); used by `correlate --save-snapshot`. `tests/test_enrichment_record_status.py`.
+- `hostile_text.is_hidden`, `escape_hidden`, `exact_text`: characters that show nothing are written out in the preview of the context that
+  a provider gets. `gui/tips.py` `literal_tip`, `safe_tip`, `apply_text_tip`, `plain_line`: text of analysed files is text in every
+  tooltip and accessible description; a source test refuses a raw `setToolTip` outside `gui/tips.py` and `gui/qt/labels.py`.
+  `gui/qt/layout.describe_toolbar_buttons` keeps the markup out of what a screen reader says.
+  `tests/test_ui_untrusted_markup.py`.
+- `netutil.declared_length`: an answer that ends before its announced size is refused (CSAF, CVE, KEV).
+- `corrections_exchange.plan_import(replace_reviews=)`: an import that would replace a differing review or conclusion is refused with its
+  names; `manual-corrections-exchange.md` rule 7.
+- `callgraph/panel_qt.match_reviewed`, `gui/qt/host.py`: the Calls panel and Search follow a match review without losing the tree, zoom
+  and call sites. `ui_export_v2.PendingSections`, `report2/adapters.stored_rows` and `capture_from_service`: the files behind the
+  Export dialog are read on its worker, from the state of the store that is shown. `unified/pipeline.capture_results` hashes the
+  input files on the worker of the Unified panel.
+- `runtime_discovery.check_used_bundle` decides alone whether a child would get a part of the bundle next to the executable: by the
+  paths it is given, or by the Java that `JAVA_HOME` or `PATH` of its environment leads to. `check_configured_bundle`,
+  `require_bundle_ok` (a `BackendConfig`) and `require_paths_ok` (plain paths, for capa) use it, and every start of a runtime goes through one of
+  them: Compare, `compare`, `series create --run`, the decompile of a Unified run, Diagnose, `extract_side`, `self_check` and
+  `intel-tools run --capa-backend ghidra` (`capa.require_runtime`). `missing_runtime_text` names the bundle when no path outside it is set.
+  `tests/test_security_child_launch_inventory.py` (`BUNDLE_CHECK`, `RUNTIME_CALLERS`) fails for a new launch site until it says who
+  makes the check. `unified/pipeline.refusal_text`, `WorkerOutput.refused`: a damaged bundle skips only the decompile stage.
+  `runtime-discovery.md`; `tests/test_runtime_discovery_bundle.py`, `tests/test_ui_bundle_setup.py`.
+- `search/segment.py` (builder version 6): the full-text tables hold a text (`body`, `title`), its written escapes as separators
+  (`copies`) and the text as a result shows it (`shown`); `rank_code` and `rank_text` hold the text alone and give bm25
+  (`query.RANK_TABLES`). `search/normalize.py` makes the readings (`text_copies`, `shown_copy`, `shown_code`) and reads a query the same way
+  (`typed_as_shown`); `only_whole` words the hint for a short path part. WB1 plan, section "Words after tabs, control characters and
+  written escapes"; `tests/test_search_shown_text.py`, `tests/test_search_escaped_words.py`.
+- `secondary/reconcile.py` `RECONCILE_VERSION` 2 and `PilotInputs.secondary_rules_version`: engine leads that older comparison rules made
+  are named as such. `tests/test_secondary_reconcile.py`, `tests/test_pilot_logic_staleness.py`.
+- `series_run.py`: one pair project of `series create --run`, moved out of `cli.py`.
+- `gui/qt/table.py` `sort_current_column`: the Unified and Evidence tables sort from the keyboard (accessibility baseline, K8).
+
 ## Report privacy, note identity, PE corrections, saves and strings (2026-12-30)
 
 - `path_redaction.py` (new, pure): where a local path starts and ends in free text, for both report profiles;
@@ -507,7 +582,7 @@ S2 notes (for S0b, S1, S5 and the integration owner):
 | unified fusion | src/patchtrace/unified/fusion/{components,arbiter}.py | independence components (union-find over D-tags), evidence classes, claims, contests, groups, deterministic row order; one-sided rows carry `one-sided-by:<source>` from their own observations (never a contest); no averaging, no numbers | registry, sources | tests/test_unified_fusion.py, tests/test_unified_fus_orientation.py |
 | unified S0 facts | src/patchtrace/unified/facts/{__init__,pseudo,channels,verdict}.py | canon/1 pseudo-code, channels C4n/C5t/C6/C8, COS-PSEUDO/1 and anchored-second-channel verdicts | fusion, sources | tests/test_unified_facts.py |
 | unified IR facts: alignment | src/patchtrace/unified/facts/{align,layout}.py | positional / unique-key / CFG-position block pairing, patience + bounded LCS instruction alignment, COS-ADDR/1 and COS-LAYOUT/1 CFG proofs; tie-breaks deterministic AND orientation-symmetric (`align(newer, older)` mirrors `align(older, newer)`, A-31, `align` version 2) | fnview, operands | tests/test_unified_facts_align.py, tests/test_unified_fct_layout.py, tests/test_unified_followup_align.py (mirror property) |
-| unified IR facts: DATA-MAP/1 | src/patchtrace/unified/facts/datamap.py | `TargetMap`: data/function target consistency from the votes of equal-`h1` matched pairs; raw consensus (strict majority, >= 2 voters) plus the A-30 competing-claim block (a coordinated retarget to an existing global never maps), leave-one-out per judged row (r never tips its own majority), symmetric call-operand voting and region shift (p11), `datamap-cap`; `datamap` version 3 | ir.reader, fnview | tests/test_unified_datamap.py, tests/test_unified_fct_datamap.py, tests/test_unified_followup_datamap.py (mirror property) |
+| unified IR facts: DATA-MAP/1 | src/patchtrace/unified/facts/datamap.py | `TargetMap`: data/function target consistency from the votes of equal-`h1` matched pairs; raw consensus (strict majority, >= 2 voters) plus the A-30 competing-claim block (a coordinated retarget to an existing global never maps), leave-one-out per judged row (r never tips its own majority), symmetric call-operand voting and region shift (p11), `datamap-cap`; the look-alike rules and the votes of jump thunks (05 s2.7 rules 2 and 5); `datamap` version 6 | ir.reader, fnview | tests/test_unified_datamap.py, tests/test_unified_fct_datamap.py, tests/test_unified_followup_datamap.py (mirror property) |
 | unified exchange / compute | src/patchtrace/unified/{exchange,compute}.py | worker request/report models and file helpers; `plan_identity` (result id BEFORE the run), `compute_result`, `run_request` (pure, no project DB) | facts, fusion, sources, store | tests/test_unified_worker.py |
 | unified pipeline | src/patchtrace/unified/pipeline.py | owner capture (`capture_plan`/`capture_request`), budgeted task identity resolution (`resolve_plan`/`resolve_request`), synchronous `make_plan`/`prepare`, `cached`/`execute`/`publish`/`run_unified`; worker child through `jobs.run_process` + C3 `worker_argv`/`worker_env`/OOM rule, L-42 cap; `unified-run` rows; read helpers | compute, exchange, store, jobs, secondary.binexport_run | tests/test_unified_pipeline.py, tests/test_unified_plan_capture_20261101.py, tests/test_unified_owner_identity_20261101.py |
 | unified worker / CLI | src/patchtrace/unified/{worker,cli}.py | hidden `unified _worker` (exit codes, `--self-check`); `unified run/show/explain/status`, registered by 4 lines in `patchtrace/cli.py` | compute, exchange, pipeline | tests/test_unified_worker.py, tests/test_unified_cli.py, tests/test_unified_import_dag.py |
@@ -519,7 +594,7 @@ S2 notes (for S0b, S1, S5 and the integration owner):
 | unified GZF retention | src/patchtrace/unified/extract/retain.py, `backend.py` seam (7 lines) | `BackendConfig.retain_gzf` (default off): moves the two Ghidriff GZFs into `runs/<id>/unified/gzf/` before scratch removal, hashes recorded, never fails the run | limits; backend imports it lazily | tests/test_unified_retain_gzf.py; real Ghidriff run in live-unified |
 | unified IR ingest | src/patchtrace/unified/ir/{records,ingest,operands,features,ins,cfg,mdindex}.py | strict hostile-input parse of the extractor JSONL, operand typing with located fields, `norm/1` keys, instruction blobs, loops, BinDiff-style MD index (Apache-2.0 attribution) -> read-only sidecar SQLite | contracts, limits, schema | tests/test_unified_ir_{operands,graph,records,ingest}.py; recorded real fixtures in tests/fixtures/unified/ |
 | unified IR read side | src/patchtrace/unified/ir/{schema,reader,place}.py | hardened read-only SQLite (authorizer, immutable), bounded blob decoders, content digest, verified columnar reader, content-addressed placement | contracts, limits, ingestion | tests/test_unified_ir_reader.py |
-| unified PE tables | src/patchtrace/unified/ir/pe_tables.py | sections, `.pdata` primaries and chunks with padding-tolerant extent confirmation, EH signature, DIR64 relocations, caps; hostile tables degrade, never fail | artifact_bytes, pe_overview | tests/test_unified_ir_pe_tables.py |
+| unified PE tables | src/patchtrace/unified/ir/pe_tables.py, ir/cxxeh.py, ir/lsda.py | sections, `.pdata` primaries and chunks with padding-tolerant extent confirmation, EH signature with the exception tables of C, C++ and GCC/LLVM handlers, DIR64 relocations, caps; hostile tables degrade, never fail | artifact_bytes, pe_overview | tests/test_unified_ir_pe_tables.py |
 | unified packaging | tools/pyinstaller_hooks/hook-patchtrace.unified.extract.py, third_party/notices/bindiff-v8-aecc14d/, tools/build_{windows,linux}.py, tools/frozen_smoke.py | extractor script as a frozen data file, BinDiff notice gates, frozen-smoke U1 / U2 | PyInstaller | tests/test_unified_packaging.py; frozen probe on Linux (docs/qa.md) |
 | unified live acceptance | tools/live_unified_check.py, .github/workflows/live-unified.yml | determinism, gzf == analyze, Ghidriff retention, Ghidra hasher classes, cross-OS digests, fixture recorder | runner, ir, backend | tests/test_unified_live_tool.py; the workflow itself |
 ### [K1:kbcorrelation-sources] KB-CVE correlator K1: CVRF/CSAF edges, scope, index, import and plan verbs (2026-10-14)
@@ -967,7 +1042,7 @@ S5 notes (for the integration owner, S0b and S1):
 | Module | Files | Responsibility | Depends on | Tests |
 |---|---|---|---|---|
 | table spec | src/patchtrace/gui/table_spec.py | Qt-free `ColumnSpec`, `TableSpec`, `PreparedTable`, `prepare_table(spec, columns, rows, token)` (worker side: sanitized strings, search keys, sort keys, default order, `Cancelled`, more than 100,000 rows = `too_large` without rows), `order_by` (stable, None last), `build_tsv` (16 KiB cap with notice) | gui/text | tests/test_gui_table_spec.py, test_gui_core_isolation.py (no-Qt subprocess) |
-| virtual table | src/patchtrace/gui/qt/table.py | `VirtualTableModel` (pointer swap, model-owned filter and sort over an index list, early-return `data()`, `KEY_ROLE`, `ROW_ROLE`, `CHIP_ROLE`, `SORT_ROLE`) `RowTable` (a row that the program chooses ignores held keys; also the base of the Unified table) and `VirtualTable` (fixed row height from `Metrics`, hidden vertical header, selection and current row kept by `row_key`, Enter or double-click `activated_key`, Space `detail_requested`, Ctrl+C TSV) | table_spec, qt/metrics | tests/test_gui_table.py |
+| virtual table | src/patchtrace/gui/qt/table.py | `VirtualTableModel` (pointer swap, model-owned filter and sort over an index list, early-return `data()`, `KEY_ROLE`, `ROW_ROLE`, `CHIP_ROLE`, `SORT_ROLE`) `RowTable` (sorts from the keyboard; a row that the program chooses ignores held keys; also the base of the Unified table) and `VirtualTable` (fixed row height from `Metrics`, hidden vertical header, selection and current row kept by `row_key`, Enter or double-click `activated_key`, Space `detail_requested`, Ctrl+C TSV) | table_spec, qt/metrics | tests/test_gui_table.py |
 F4 notes: `prepare_table` takes `columns` because they may change with every table (the card's signature had none). Measured (Linux, offscreen, 6 columns, 900x420): 10k rows reset 10 ms, sort 7, filter 8; 100k rows reset 14, sort 31, filter 39; 462 `data()` calls for each at both sizes; worker prepare 62 ms and 702 ms. Tooltips are the cell text (elided cells); `tip_id` and `tip_prefix` are carried for the panel, `tooltips.py` is untouched. Selection is kept for rows still visible; a selection above 5,000 rows is dropped on refresh (the current row stays). Sorting has no keyboard path on the header itself: panels should offer a sort command (`VirtualTableModel.sort`).
 ### [GUI-F3:widgets] GUI framework F3: shared Qt widgets (2026-10-14; plan specs/program-e/GUI-integration-plan.md 8.4, 8.6, 8.7, 8.11)
 - gui/qt/labels.py: PlainLabel (PlainText, links off, sanitize_text on every set, 200 chars, middle elision with an escaped tooltip, wrap option, selectable only by flag), SafeTextView (4,000 chars, read-only), labelled(field, text) (sibling label, buddy, explicit accessible name).
@@ -1054,7 +1129,7 @@ F6b notes: `setMinimumRenderSize` is a `QGraphicsScene` method, set on every new
 | DATA-MAP/1 | facts/datamap.py | `TargetMap`: votes of matched A/M pairs with equal `h1` (L-40), `function_state` (rows, import keys, thunk collapse, rule iv), `data_state` (strings, header region, bidirectional consensus with >= 2 voters, conflict, region shift), `data_token` labels for canon/1, identical-artifact mode; answers `mapped` / `unmapped` / `conflict` / `string` | ir.reader, limits | tests/test_unified_datamap.py |
 | operand classifier C2 | facts/operands.py | every operand of every aligned pair, also with equal masked bytes (R-01): address operands through `TargetMap` (`Consistency` counters), `constant`, `frame` (R-14), `struct-offset`, `register-only`, `data-ref`, `callee`, `string`, `comparison` (SETcc/CMOVcc), `call-added`/`call-removed`, `unknown`; `DeltaInfo` (the numbers MAT-ANCHOR needs) travels beside every delta | align, datamap | tests/test_unified_operands.py |
 | CFG logic | facts/layout.py | positional equality (COS-ADDR), polarity-preserving block bijection with the closed inversion table (COS-LAYOUT), added or removed JMP to the fall-through block, tail jumps judged as function targets, `cfg` / `condition` / `block-added` / `block-removed` deltas | align, datamap | tests/test_unified_layout_eh.py |
-| EH-EQ | facts/eh.py | `eh_state`: `absent` / `equal` / `differs` / `unavailable` over the normalised unwind signature, the handler (mapped or equal import key) and the scope records (filters function-relative, plain or mapped); truncated or unreadable `pdata` = `unavailable` | datamap | tests/test_unified_layout_eh.py, tests/test_unified_gu_mutants.py |
+| EH-EQ | facts/eh.py, facts/samecode.py | `eh_state` / `eh_evidence`: `absent` / `equal` / `differs` / `unavailable` with a reason, over the normalised unwind signature, the handler, the scope records with their filters, and the GCC/LLVM and Microsoft C++ exception tables; what those name corresponds by a row, as the same import or by the same-code rule; truncated or unreadable `pdata` and handler data that nothing read = `unavailable` | datamap, ir.cxxeh, ir.lsda | tests/test_unified_layout_eh.py, tests/test_unified_same_code.py, tests/test_unified_eh_reasons.py, tests/test_unified_gu_mutants.py |
 | IR channels | facts/irchannels.py | `IrSides` and `IrFacts.analyze(older_rva, newer_rva)` -> `IrPair`: C0, C1, C2, C3 (filter), C4 (callee leftovers after mapping), C5 (all non-address constants and defined strings), deltas sorted by severity, `(mapped, unmapped, conflict)`, EH state, proof inputs, row flags | the modules above | tests/test_unified_ir_facts.py, tests/test_unified_operands.py |
 | MAT-ANCHOR | facts/anchors.py | `anchor_for(delta, info, inputs)`: the second channel of ANOTHER data group that shows the SAME change (calls via C4 / C6 / C8, numbers via the C6 literals, operators, mapped data tokens, string literals, block deltas via C3 counts or C8 flag G) | irchannels, pseudo | tests/test_unified_anchors.py |
 | trace argument | facts/trace.py | F17: a constant delta that loads an argument register consumed by a call to a tracing import (closed table, thunks resolved) -> hint `trace-arg` (ordering only) | datamap, operands | tests/test_unified_gu_mutants.py, tests/test_unified_verdict_ir.py |
@@ -1459,7 +1534,7 @@ existing source-admission/publication lanes.
 | Module | Files | Responsibility |
 |---|---|---|
 | suite runner | tools/run_test_suite.py | Runs pytest the way CI does (`QT_QPA_PLATFORM=offscreen`, `-p no:cacheprovider`, `-n N --dist loadfile` when the local-only `pytest-xdist` is installed). Before the run it reports missing Qt system libraries and missing CI extras (rapidfuzz, yara_x, iced_x86). It writes the full log to a file and prints only the summary and the failing node ids. `--base REF` re-runs each failure on a temporary detached worktree of REF and labels it `also fails on base` or `new`. |
-| suite slices | tests/suite_slice.py; options in tests/conftest.py | `pytest --suite-slice K/N` runs slice K of N of all test files (CI: three jobs on each system); `--listed-files-only` skips the folder scan per file argument (tools/qt_gate.py). A file neither rule knows is always collected. tests/test_suite_slice.py |
+| suite gate | tools/suite_gate.py, tools/test_seconds.json; tests/suite_slice.py and its option in tests/conftest.py | Runs one CI job's share of the suite in several pytest processes at once (`--slice K/N --processes P`), without a plugin: the files are dealt by their recorded seconds, each line of output names its process, and one result file holds all counts. `--record` renews the seconds from the result files of a whole run. tools/qt_gate.py uses the same parts. `pytest --listed-files-only` skips the folder scan per file argument; a file that this rule does not know is always collected. tests/test_suite_gate.py |
 | branch archiver | tools/archive_branches.sh | Owner-run: reads a `docs/qa/branch-disposition-YYYYMMDD.tsv`, and only for rows with `delete_safe` exactly `yes` checks the remote tip still equals the recorded SHA (moved branches are skipped), pushes `archive/<date>/<branch>` at that SHA, then deletes the branch. Dry run unless `--apply`; refuses `main`, invalid names and SHAs; stops on the first git failure | git | manual dry run against `branch-disposition-20261118.tsv` (no automated test) |
 | parser fuzz harness | tools/fuzz_parsers.py; `parsers` job of .github/workflows/nightly-fuzz.yml | Seeded, hermetic mutation fuzz (RB-06, ported from `claude/autonomous-finish-20261104`, PR #289) of every untrusted-input parser: strict JSON, Ghidriff normalization, CSAF, KB import, KEV, Winbindex rows/parse/gzip, capa, FLOSS, DiE. Seeds come from `tests/fixtures`; only the documented typed errors (`ToolError`, `IntelError`, `KevError`, `SourceError`, `AcquisitionError`, strict-JSON rejections) count as rejections, anything else is a finding saved under `--crash-dir`. Nightly job is non-gating, day-of-year seed, integer-validated duration input | patchtrace parsers | `tests/test_hostile_fuzz_parsers.py` (fixed seeds, bounded iterations; no network) |
 | KEV fixture | tools/make_kev_catalog.py | Writes a synthetic CISA-format KEV catalog (`--cve CVE[@dateAdded]`, `--released`, `--version`, `--ransomware`). The production parser checks it before writing, so `patchtrace kev import` always accepts it. Used for manual `kb leads --kev-dir` checks. |

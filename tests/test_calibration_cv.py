@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import math
+import random
 import sys
 from pathlib import Path
 
@@ -273,6 +274,21 @@ def test_baselines_include_raw_bytes_m0b_and_h4_uses_best(well_specified):
     assert m0b(world.rows, ['G.ratio']) is None  # no R family -> no raw-bytes baseline for profile G
     fdr = res.evaluation['fdr_reduction']
     assert fdr['baseline'] in base and fdr['lo'] > 0  # truth uses both features: beats the best baseline
+
+
+def test_h4_does_not_pass_when_the_model_only_breaks_the_ties_of_the_best_baseline():
+    rnd, rows = random.Random(1), []
+    for g in range(40):
+        for i in range(60):
+            agree = rnd.random() < 0.55
+            y = int(rnd.random() < (0.995 if agree else 0.85))
+            ratio = round(min(1.0, max(0.0, rnd.gauss(0.8 + 0.05 * y, 0.12))), 3)
+            rows.append(Row(f'g{g:02}-{i:02}', f'g{g:02}', (ratio, 1.0 if agree else 0.0), y))
+    res = run_pipeline(rows, names=['G.ratio', 'X.agree_R'], kinds=['num', 'flag'], profile='G+R', cfg=FAST,
+                       b_count=200, created=CREATED, model_id='ties', null_sims=20)
+    fdr = res.evaluation['fdr_reduction']
+    assert fdr['baseline'] == 'M2'
+    assert not (fdr['lo'] > 0 and fdr['relative'] >= 0.25)
 
 
 def _passing_profile():

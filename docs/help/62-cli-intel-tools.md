@@ -11,6 +11,7 @@ patchtrace intel-tools pairs ...   # capa capability changes per matched functio
 
 - `probe` starts the configured executables, with their version or help flags only.
 - `run` starts the profile's engines on both artifacts. Check the profile before you start it.
+- `run --capa-backend ghidra` gives `--ghidra-dir` and `--java-home` to capa. When one of them belongs to the bundled runtime and that runtime is damaged, capa is not started: its result is `unsupported`, and the message starts with `PT-BUNDLE-` and says to extract the complete ZIP again.
 - `delta` and `pairs` read stored results and never start a tool.
 - `delta` and `pairs` read the unchanged function pairs from the raw output that the analysis kept. When that output is missing, or belongs to other files, the notes in the result say so, and differences in those functions stay unknown or unplaced.
 

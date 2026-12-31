@@ -68,6 +68,8 @@ These errors come from **Setup > Install offline backend ZIP…**. They use the 
 | `PT-BUNDLE-PIN-MISMATCH`, `PT-BUNDLE-PIN` | Developer-side build checks for the pinned downloads. They are not raised when you use a finished bundle. |
 | `PT-BUNDLE-LICENSE`, `PT-BUNDLE-SIZE-LIMIT`, `PT-BUNDLE-PATH-LENGTH` | Declared codes with no raise site in this build. The Windows path-length check is reported as `PT-OFFLINE` (see above). |
 
+**`(JAVA_HOME leads to the Java of the bundled runtime)`**, or the same with `PATH`, `JDK_HOME` or `JAVA_HOME_OVERRIDE`, in such a message means: none of the selected paths belongs to the bundle, but that variable would have given the run the Java of the damaged bundle. Extract the complete ZIP again, or let that variable lead to another JDK and restart PatchTrace.
+
 If a check fails, do not edit the files in the bundle. Obtain a complete copy and install it again.
 
 ## Dependency and comparison failures

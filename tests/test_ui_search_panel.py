@@ -12,7 +12,7 @@ import pytest
 from leads_support import FakeNav, FakeProject, FakeShell
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication
-from qt_support import a11y_audit, join_gui_threads  # noqa: F401
+from qt_support import a11y_audit, join_gui_threads, widgets_of  # noqa: F401
 
 from patchtrace.gui import registry
 from patchtrace.gui.qt.tasks import TaskRunner
@@ -317,10 +317,10 @@ def test_copy_puts_the_lead_on_the_clipboard(rig):
 
 def test_coverage_is_shown_in_the_detail_pane_not_a_window(rig):
     rig.search()
-    before = len(QApplication.topLevelWidgets())
+    before = len(widgets_of(QApplication.topLevelWidgets))
     rig.controller.show_coverage()
     assert 'fn | - | indexed' in rig.panel.detail.toPlainText()
-    assert len(QApplication.topLevelWidgets()) == before
+    assert len(widgets_of(QApplication.topLevelWidgets)) == before
 
 
 # ---- threads -----------------------------------------------------------------------------------------------------

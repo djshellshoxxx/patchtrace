@@ -100,6 +100,23 @@ def ghidra_extra(config: CapaConfig) -> dict[str, str]:
     return {'GHIDRA_INSTALL_DIR': str(config.ghidra_dir), 'JAVA_HOME': str(config.java_home)}
 
 
+def require_runtime(config: CapaConfig, child_env: Mapping[str, str], cancel: threading.Event | None = None) -> None:
+    """The Ghidra and Java of the bundle next to PatchTrace are not handed to capa when it fails the fast check
+    (docs/specs/runtime-discovery.md); raises `ToolError` with the PT-BUNDLE line. A long path in it is cut, the way
+    out is not. Only the Ghidra backend gets a runtime."""
+    if config.backend != 'ghidra':
+        return
+    from ...backend_bundle import BundleCancelled
+    from ...runtime_discovery import EXTRACT_AGAIN, require_paths_ok
+    try:
+        require_paths_ok((config.ghidra_dir, config.java_home), child_env, cancel)
+    except BundleCancelled:
+        raise ToolError('PT-TOOL-CANCEL', 'cancelled before the tool was started') from None
+    except ValueError as exc:
+        problem, way_out, _ = str(exc).rpartition(f' - {EXTRACT_AGAIN}')
+        raise ToolError('PT-TOOL-UNSUPPORTED', display_text(problem, 300) + way_out) from None
+
+
 def _ghidra_version(config: CapaConfig) -> str | None:
     if config.ghidra_dir is None or config.java_home is None:
         return None
@@ -169,10 +186,15 @@ def _probe(config: CapaConfig, exe: Path, cancel: threading.Event, runner: Calla
         return _manifest(config, supported=False, path=str(exe), sha=sha, reason=reason,
                          pin_status=pin_status, **kw), cacheable
     pin_status = 'pinned' if pins.is_pinned(ENGINE, sha) else 'unpinned'
-    if config.backend == 'ghidra' and _ghidra_version(config) is None:
+    ghidra_version = _ghidra_version(config) if config.backend == 'ghidra' else None
+    if config.backend == 'ghidra' and (ghidra_version is None or _ghidra_too_old(ghidra_version)):
+        try:
+            require_runtime(config, {}, cancel)  # an incomplete bundle is the reason, not a missing option
+        except ToolError as exc:
+            return unsupported(exc.message, cacheable=False)
+    if config.backend == 'ghidra' and ghidra_version is None:
         return unsupported('the Ghidra backend needs --ghidra-dir (Ghidra/application.properties) and --java-home '
                            '(bin/java)')
-    ghidra_version = _ghidra_version(config) if config.backend == 'ghidra' else None
     if ghidra_version is not None and _ghidra_too_old(ghidra_version):
         return unsupported(f'the Ghidra backend needs Ghidra {MIN_GHIDRA[0]}.{MIN_GHIDRA[1]} or newer '
                            f'(found {process.sanitize(ghidra_version, 32)})')

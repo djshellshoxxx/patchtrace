@@ -9,9 +9,17 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from patchtrace.search.contracts import Evidence, Locator, NameSuggestion, Presence, SearchHit, SearchResult
+from patchtrace.search.contracts import (
+    NOT_SEARCHED,
+    Evidence,
+    Locator,
+    NameSuggestion,
+    Presence,
+    SearchHit,
+    SearchResult,
+)
 from patchtrace.search.limits import DEFAULT_LIMITS
-from patchtrace.search.normalize import sanitize_text
+from patchtrace.search.normalize import ONLY_WHOLE, sanitize_text
 
 ROW_CAP = 5000
 COPY_LIMIT = 16 * 1024
@@ -56,6 +64,12 @@ class Failure:
 
 def _echo(query: str) -> str:
     return sanitize_text(query, QUERY_ECHO)
+
+
+def _star_hint(result: SearchResult) -> str:
+    """The `*` that would find more, where the search itself says so."""
+    hint = ONLY_WHOLE.search(result.interpreted_as)
+    return f' I{hint[0][1:]}.' if hint else ''
 
 
 def _count(result: SearchResult) -> str:
@@ -132,13 +146,20 @@ def _result_state(result: SearchResult, query: str, shown: int, stale_what: str,
                           ('Update index',))
     if result.hits:
         return PanelState('Q4', f"{_count(result)} leads for '{query}' in {scope}. Showing {shown or len(result.hits)}.")
+    skipped = ' '.join(sanitize_text(w, 200) for w in result.warnings if w.startswith(NOT_SEARCHED))
+    if status == 'partial' and skipped:
+        lacking = missing_text(result)
+        lacking = cut_text(result) if lacking == NOTHING_MISSING else lacking
+        also = f' The index is also incomplete: {lacking}.' if lacking else ''
+        return PanelState('Q6', f"No results for '{query}'. {skipped}{also} This does not show the text is absent "
+                          'from the binary.')
     if status == 'partial' and missing_text(result) == NOTHING_MISSING and cut_text(result):
-        return PanelState('Q6', f"No results for '{query}', but the index is incomplete: {cut_text(result)}. "
-                          'This does not show the text is absent from the binary.')
+        return PanelState('Q6', f"No results for '{query}', but the index is incomplete: {cut_text(result)}."
+                          f' This does not show the text is absent from the binary.{_star_hint(result)}')
     if status == 'partial':
-        return PanelState('Q6', f'No results yet, but the index is partial: {missing_text(result)}.')
-    return PanelState('Q5', f"No results for '{query}' in what is indexed ({coverage_text(result)}). "
-                      'This does not show the text is absent from the binary.')
+        return PanelState('Q6', f'No results yet, but the index is partial: {missing_text(result)}.{_star_hint(result)}')
+    return PanelState('Q5', f"No results for '{query}' in what is indexed ({coverage_text(result)})."
+                      f' This does not show the text is absent from the binary.{_star_hint(result)}')
 
 
 # --------------------------------------------------------------------------------------------- rows
@@ -147,6 +168,8 @@ def locator_text(loc: Locator) -> str:
     parts = [loc.scheme]
     if loc.rva is not None:
         parts.append(f'rva 0x{loc.rva:x}')
+    elif loc.address is not None:
+        parts.append(f'address 0x{loc.address:x}')
     elif loc.file_offset is not None:
         parts.append(f'offset 0x{loc.file_offset:x}')
     if loc.line_start is not None:
@@ -159,10 +182,11 @@ def locator_text(loc: Locator) -> str:
 def _where(hit: SearchHit) -> str:
     """The first locator; a function lead without an address borrows the newer (else older) counterpart's."""
     loc = hit.evidence[0].locator
-    if loc.rva is None and loc.file_offset is None and hit.expansion and hit.expansion.counterparts:
-        known = sorted((c for c in hit.expansion.counterparts if c.rva is not None), key=lambda c: c.side != 'newer')
+    if loc.rva is None and loc.address is None and loc.file_offset is None and hit.expansion:
+        known = sorted((c for c in hit.expansion.counterparts if c.rva is not None or c.address is not None),
+                       key=lambda c: c.side != 'newer')
         if known:
-            return locator_text(loc.model_copy(update={'rva': known[0].rva}))
+            return locator_text(loc.model_copy(update={'rva': known[0].rva, 'address': known[0].address}))
     return locator_text(loc)
 
 
@@ -280,8 +304,8 @@ def _pair_lines(hit: SearchHit) -> list[str]:
         return ['No pairing: this lead is not a function.']
     lines = [f'Category: {pair.category}; quality {pair.quality}; review {pair.review}'
              + ('; manual pairing' if pair.manual else '')]
-    lines += [f'{c.side.capitalize()}: {c.name}' + (f' at 0x{c.rva:x}' if c.rva is not None else '')
-              for c in pair.counterparts]
+    lines += [f'{c.side.capitalize()}: {c.name}' + (f' at 0x{c.rva:x}' if c.rva is not None else
+              f' at address 0x{c.address:x}' if c.address is not None else '') for c in pair.counterparts]
     if pair.match_types:
         lines.append('Match types: ' + ', '.join(pair.match_types))
     attention = pair.attention
@@ -360,7 +384,8 @@ class SuggestionRow:
 
 def suggestion_row(suggestion: NameSuggestion) -> SuggestionRow:
     loc = suggestion.locator
-    rva = f'0x{loc.rva:x}' if loc.rva is not None else '-'
+    rva = f'0x{loc.rva:x}' if loc.rva is not None else \
+        f'address 0x{loc.address:x}' if loc.address is not None else '-'
     edits = 'same name' if suggestion.edits == 0 else f'{suggestion.edits} edit' + ('s' if suggestion.edits > 1 else '')
     return SuggestionRow(f'{suggestion.name} | {rva} | {loc.side or "-"} | {edits}', suggestion.name, loc)
 

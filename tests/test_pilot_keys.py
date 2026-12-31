@@ -103,7 +103,18 @@ CHANGES = {
     'advisory_facts_ids': tuple(sorted((H['fx'], H['fy']))),
     'kev_snapshot_id': None, 'kb_link_digest': None, 'asserted_gates': (), 'lexicon_digest': H['x'],
     'rules_digest': H['x'], 'pilot_rules_digest': H['x'], 'origins_digest': H['x'], 'tiers_version': 2,
-    'config_digest': H['x'], 'advisory_gate_version': 1, 'unified_manifest_sha256': H['x']}
+    'config_digest': H['x'], 'advisory_gate_version': 1, 'unified_manifest_sha256': H['x'],
+    'secondary_rules_version': 2}
+
+
+def test_unrecorded_comparison_rules_leave_the_payload_unchanged():
+    legacy = inputs()
+    assert 'secondary_rules_version' not in legacy.model_dump_json()
+    assert PilotInputs.model_validate_json(legacy.model_dump_json()) == legacy
+    stated = inputs(secondary_rules_version=2)
+    assert stated.model_dump(mode='json') == {**legacy.model_dump(mode='json'), 'secondary_rules_version': 2}
+    with pytest.raises(ValueError):
+        inputs(secondary_rules_version=0)
 
 
 def test_an_unrecorded_unified_digest_leaves_the_payload_unchanged():

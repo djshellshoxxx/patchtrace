@@ -14,6 +14,7 @@ from test_strings_links import GROUP, IMAGE_BASE, project, record
 
 from patchtrace import cli
 from patchtrace.intelligence.contracts import Anchor, AnchorSet
+from patchtrace.intelligence.tools.common import display_text
 from patchtrace.intelligence.tools.normalize import FunctionPairing
 from patchtrace.models import FunctionMatch
 from patchtrace.pe_overview.models import SectionInfo
@@ -600,6 +601,19 @@ def test_a_tail_behind_an_escaped_character_does_not_end_a_longer_word(display, 
     assert 'end of a longer string' in change.notes[0]
     (hit,) = [h for h in tail_anchor(result, tail) if h.string_id == change.value_sha256]
     assert hit.presence_older and hit.presence_newer
+
+
+@pytest.mark.parametrize('held, status', [
+    ('\t' * 120 + ' statusfailed followed by more text', 'only-newer'),  # shown as 240 + 16 characters: cut
+    ('\t' * 117 + ' statusfailed...', 'indeterminate'),  # 250 characters that end in dots of their own
+    ('x' * 235 + ' statusfailed...', 'indeterminate')])
+def test_the_dots_of_a_cut_display_are_not_the_end_of_its_text(held, status):
+    older = with_basis([StringRow(sha(held), 0, 0, len(held), offset=0x600, rva=0x2000, display=display_text(held))],
+                       basis('older'))
+    assert older.row(0).display.endswith(' statusfailed...') and len(older.row(0).display) >= max(len(held), 247)
+    result = compute_delta(older, table('newer', ['statusfailed...']), pairing=project([], [])[1])
+    change = only(result, 'statusfailed...')
+    assert change.status == status and ('inside-longer' in change.reasons) == (status == 'indeterminate')
 
 
 def test_a_typed_backslash_is_not_an_escape():

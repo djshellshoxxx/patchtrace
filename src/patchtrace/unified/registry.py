@@ -181,14 +181,49 @@ PASSES: tuple[PassSpec, ...] = (
 # `ladder-group:<kind>`, not `one-sided-by:pt-ladder`: the ladder saw possible partners or a possible host.
 # UNCH/1 3 / COS-ADDR/1 3 / COS-LAYOUT/1 4 / COS-PSEUDO/1 4 (2026-12-30, XIR-1): no proof while code in the .pdata range
 # of a function that is no part of its body (an `__except` block) differs or could not be read.
+# eh-eq 2 / UNCH/1 4 / COS-ADDR/1 4 / COS-LAYOUT/1 5 / COS-PSEUDO/1 5 (2026-12-30): the tables of Microsoft
+# C++ handlers take part, and no proof stands on handler data that nothing read. Another `catch` type was
+# proved `unchanged`. Offsets in scope and exception tables count as equal only over the same code at the same
+# places.
+# eh-eq 3 (2026-12-30): two look-alike handlers, filters or cleanups without a row correspond only when
+# everything below them passes the same comparison, their strings included, also when they are equal to the
+# last byte; a string that changed in a cleanup, or two destructors that traded places behind one, was proved
+# `unchanged`.
+# datamap 6 (2026-12-30): a reference into the function itself is compared by the .pdata part and the place in it, not by
+# the distance from the entry, which changes with what lies between the parts; and a function extends over its .pdata
+# range, not only over its analysed body. Two look-alikes with an address that has no reference, or with a
+# function in a gap of their bodies, are compared there too. So are the cases of a `switch`, here and in eh-eq 3, also
+# in two functions with equal bytes and no row; cases that are not known prove nothing, and hide no other difference.
+# Such two functions are no longer the same one either when they use another import, string or computed
+# callee, or when a case leads to two functions of which only the bytes are equal (2026-12-31); their callers
+# were proved `unchanged`. An entry behind the certain cases no longer tells two look-alikes apart.
 # C2 4 (2026-12-30, XIR-2): a displacement from RBP is a frame offset only where RBP is the frame register.
+# C2 5 / UNCH/1 5 / COS-ADDR/1 5 / COS-LAYOUT/1 6 / COS-PSEUDO/1 6 (2026-12-30, RM4-1): the cases of a
+# `switch` are compared in table order, and nothing is proved while they are not known. Only the set of the
+# targets was compared, so two swapped cases were proved `unchanged`. The proof versions one below these
+# belong to a change that was made at the same time. C2 5 also names a direct jump or call that only changed
+# its length, class `layout-only` (COMP-6); one at the end of a block only when nothing else explains the row.
+# C2 5 / C4 3 / C5 2 (2026-12-30, COMP-2): the text of the deltas changes as well: a `string` delta names both strings, and
+# a delta whose two sides would read the same says what tells them apart.
+# C4 3 (2026-12-30, 05 s7 "Open callees"): a callee with only a tentative, candidate or contested row, or a look-alike
+# that nobody paired, is not known: no changed callee, and never equal. Version 2 claimed one in untouched callers.
+# C2 5 (2026-12-30, 05 s7 "Calls"): a call that is still made is no removed and no added call wherever it stands now, two
+# calls that the alignment laid side by side are a changed callee only when both callees are left over in C4, and a call
+# through an import thunk names the callee as C4 does, so a changed one is listed once and C4 anchors it.
+# datamap 6 (2026-12-30, 05 s2.7 rule 5): a jump of a look-alike into itself is known by the instruction
+# that it reaches. Version 5 compared its distance with the byte count: a jump to a block behind padding was
+# unknown, which kept wrappers of different imports from being proven and hid a call that was switched between
+# them, and a call of another function between the blocks could count as a jump into itself.
+# Still datamap 6 (2026-12-31, before any release had it): functions that call through a jump thunk without a row
+# contradict that the function at the end of it stayed where it was, but confirm nothing, and a third function is one
+# that nothing tells apart from the look-alike that it stands for.
 CHANNEL_VERSIONS: tuple[tuple[str, int], ...] = (
-    ('C0', 1), ('C1', 2), ('C2', 4), ('C3', 1), ('C4', 2), ('C4n', 1), ('C5', 1), ('C5t', 1), ('C6', 1),
+    ('C0', 1), ('C1', 2), ('C2', 5), ('C3', 1), ('C4', 3), ('C4n', 1), ('C5', 2), ('C5t', 1), ('C6', 1),
     ('C8', 1),
-    ('align', 2), ('arbiter', 4), ('canon', 2), ('datamap', 5), ('eh-eq', 1),
+    ('align', 2), ('arbiter', 4), ('canon', 2), ('datamap', 6), ('eh-eq', 3),
     ('ghidriff-adapter', 3))
 PROOF_VERSIONS: tuple[tuple[str, int], ...] = (
-    ('COS-ADDR/1', 3), ('COS-LAYOUT/1', 4), ('COS-PSEUDO/1', 4), ('UNCH/1', 3))
+    ('COS-ADDR/1', 5), ('COS-LAYOUT/1', 6), ('COS-PSEUDO/1', 6), ('UNCH/1', 5))
 RZDIFF_META: tuple[str, Tier, EvidenceClass] = ('levenshtein-bytes', 'W', 'E-BODY')
 
 _FAMILY_BY_KIND = {'manual': 'F-MANUAL', 'pe': 'F-PT-PE', 'names': 'F-PT-NAMES'}

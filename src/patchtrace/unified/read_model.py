@@ -226,6 +226,22 @@ class EditGroup:
     summary: str
 
 
+class FunctionPairs:
+    """Which function of one build is which one of the other build: the rows that may map a call target (05
+    s2.7), matched with a support of tier A or M. `ladder_only`: the older addresses of the pairs that only
+    the ladder supports, by the bodies or the calls of the two functions."""
+
+    def __init__(self, rows: Collection[tuple[tuple[int, int], bool]]):
+        self.newer_of: dict[int, int] = {}
+        self.older_of: dict[int, int] = {}
+        self.ladder_only: set[int] = set()
+        for (older, newer), alone in sorted(rows):      # a row that contradicts an earlier one maps nothing
+            if older not in self.newer_of and newer not in self.older_of:
+                self.newer_of[older], self.older_of[newer] = newer, older
+                if alone:
+                    self.ladder_only.add(older)
+
+
 @dataclass(frozen=True)
 class UnifiedViewModel:
     project_id: str
@@ -248,6 +264,7 @@ class UnifiedViewModel:
     records: RecordSource | None = None
     error: str | None = None
     result_dir: Path | None = None      # the published result directory (the ProgramIR sidecars are found from it)
+    function_pairs: FunctionPairs = field(default_factory=lambda: FunctionPairs([]))
 
 
 @dataclass(frozen=True)
@@ -573,6 +590,7 @@ class _Table:
     counts: Mapping[str, int]
     sources: tuple[SourceInfo, ...]
     records: SidecarRecords
+    function_pairs: FunctionPairs
 
 
 class KeptTable:
@@ -625,17 +643,25 @@ def load_unified(req: UnifiedLoadRequest, cancel: Callable[[], bool] = _never,
 
 def _read_table(req: UnifiedLoadRequest, manifest: UnifiedResultManifest, directory: Path,
                 cancel: Callable[[], bool]) -> _Table:
+    from .fusion.arbiter import decided_from_match  # lazy, like `is_degrading`
     builder = _Builder(req)
     facts = _read_facts(manifest, directory, req.limits, cancel)
     drafts: list[_Draft] = []
+    pairs: list[tuple[tuple[int, int], bool]] = []
     for n, match in enumerate(store.read_rows(directory, manifest, req.limits)):
         if n % 2048 == 0 and cancel():
             raise Cancelled()
         drafts.append(builder.draft(match, facts.get(match.row_id)))
+        row = decided_from_match(match)
+        if row.mapped:
+            strong = [a for a in row.atoms if a.tier in ('A', 'M') and (a.older_rva, a.newer_rva) == row.pair]
+            pairs.append((row.pair, all(
+                a.source in ('pt-ladder', 'pt-bytes') and a.cls in ('E-BODY', 'E-CALL') for a in strong)))
     ids = _column_ids(builder.seen, manifest, req.registry)
     rows, groups, evidence = _finish(drafts, ids, builder)
     return _Table(ids, rows, groups, MappingProxyType(dict(evidence)), MappingProxyType(_counts(rows)),
-                  _source_infos(ids, manifest, req.registry), SidecarRecords(directory, manifest, req.limits))
+                  _source_infos(ids, manifest, req.registry), SidecarRecords(directory, manifest, req.limits),
+                  FunctionPairs(pairs))
 
 
 def _assemble(req: UnifiedLoadRequest, manifest: UnifiedResultManifest, directory: Path, stale: bool,
@@ -657,7 +683,8 @@ def _assemble(req: UnifiedLoadRequest, manifest: UnifiedResultManifest, director
         display_level=calibration_display_level(), result_id=manifest.result_id, manifest=manifest,
         banners=tuple(banners),
         absent_sources=tuple(s.display for s in req.registry.sources if s.id not in table.ids),
-        evidence_classes=table.evidence, edit_groups=table.groups, records=table.records, result_dir=directory)
+        evidence_classes=table.evidence, edit_groups=table.groups, records=table.records,
+        result_dir=directory, function_pairs=table.function_pairs)
 
 
 def _counts(rows: Sequence[UnifiedRowView]) -> dict[str, int]:
@@ -959,7 +986,7 @@ class PlanCandidates:
 @dataclass(frozen=True)
 class StoredCapture:
     """What the owner thread reads for `PlanCandidates`; `candidates` opens the stored result, on any thread."""
-    base: Any                                   # the plan of the default options
+    base: Any                                   # the plan of the default options (until `read_capture`: its inputs)
     stored: store.StoredResults | None          # None: the stored rows could not be read
     guard: Guard                                # of no plan: the newest result that verifies answers
     runs: tuple[UnifiedRun, ...] = ()
@@ -983,16 +1010,23 @@ def _stored_flag(runs: Sequence[UnifiedRun], manifest: UnifiedResultManifest, ke
     return (seen == {'yes'}) if len(seen) == 1 else None
 
 
-def capture_candidates(service: ProjectService) -> StoredCapture:
-    """OWNER thread only: the default plan and the rows of the stored results and runs. No file of a result is read."""
+def capture_candidates(service: ProjectService, *, read_files: bool = True) -> StoredCapture:
+    """OWNER thread only: the default plan and the rows of the stored results and runs. No file of a result is read.
+    With `read_files=False` no input file and no raw output is read either: `read_capture` does it, on any thread."""
     from . import pipeline
-    base = pipeline.capture_plan(service)
+    base = pipeline.capture_plan(service, read_files=read_files)
     try:
         stored = pipeline.capture_results(service)
     except UnifiedError:
         stored = None
     runs = tuple(pipeline.recent_runs(service, 50)) if stored is not None and stored.rows else ()
     return StoredCapture(base, stored, pipeline.result_guard(service, None), runs)
+
+
+def read_capture(capture: StoredCapture, *, budget=None) -> StoredCapture:
+    """Any thread: the files of a capture made with `read_files=False`, verified and laid out into its default plan."""
+    from . import pipeline
+    return replace(capture, base=pipeline.read_plan(capture.base, budget=budget))
 
 
 def candidates(capture: StoredCapture) -> PlanCandidates:

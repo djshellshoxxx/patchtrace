@@ -23,6 +23,7 @@ from patchtrace.search import build as builds
 from patchtrace.search import expand, fuzzy, paths, rank
 from patchtrace.search.capability import SearchCapability, probe_capability, require_search
 from patchtrace.search.contracts import (
+    NOT_SEARCHED,
     Attention,
     CounterpartHint,
     CoverageEntry,
@@ -38,8 +39,8 @@ from patchtrace.search.contracts import (
 )
 from patchtrace.search.errors import SearchError
 from patchtrace.search.limits import DEFAULT_LIMITS, SearchLimits
-from patchtrace.search.normalize import fold, sanitize_text
-from patchtrace.search.query import match_substring, match_words
+from patchtrace.search.normalize import fold, hit_part, only_whole, restore_separators, sanitize_text
+from patchtrace.search.query import RANK_TABLES, TABLE_COLUMNS, address_readings, match_substring, match_words
 from patchtrace.search.rank import Candidate, Lead
 from patchtrace.search.segment import Flag, Segment, try_open
 from patchtrace.search.sources.base import SourceSpec
@@ -50,6 +51,10 @@ PENDING = ('missing', 'building', 'failed', 'truncated')
 FUNCTION_LINKED = ('fn', 'ir', 'tool')
 NAME_KINDS = ('function', 'import', 'export')
 MAX_EVIDENCE = 6
+TEXT_SKIPPED = NOT_SEARCHED + 'strings, notes, code and other text ({mode} mode compares names only).'
+NAMES_SKIPPED = {
+    'substring': NOT_SEARCHED + 'names (substring mode needs at least 3 characters in each word).',
+    'exact': NOT_SEARCHED + 'names (exact mode compares a whole name with one word or one quoted phrase, without *).'}
 SNIPPET_CHARS = 300
 BROAD_PAGE = 200
 SQLITE_INT_LIMIT = 1 << 63      # one past the largest SQLite INTEGER
@@ -93,6 +98,7 @@ class _Reader:
         self.filters, self.params = (lambda k, s: (k[0] + s[0], k[1] + s[1]))(
             _in('d.kind', plan.kinds), _in('d.side', plan.sides))
         self.found: dict[int, Candidate] = {}
+        self.skipped: set[str] = set()  # warnings for documents the mode did not run the query over
 
     def candidates(self) -> list[Candidate]:
         plan, tables = self.plan, set(self.segment.info.tables)
@@ -111,6 +117,7 @@ class _Reader:
                     self._words('fts_text', 3, 'text-words', 'text')
                 if 'signature' in plan.in_:
                     self._signatures()
+                self._note_skipped(tables & wanted)
             self._identities()
         except sqlite3.OperationalError as exc:
             interrupted = 'interrupt' in str(exc).lower()
@@ -120,6 +127,35 @@ class _Reader:
         finally:
             timer.cancel()
         return list(self.found.values())
+
+    def _note_skipped(self, tables: set[str]) -> None:
+        """Say what exact and substring mode left unread, when the segment holds such documents under the filters."""
+        mode = self.plan.mode
+        if mode not in ('exact', 'substring'):
+            return
+        for table, fts in (('code', 'fts_code'), ('text', 'fts_text')):
+            if table in tables and self._holds(fts):
+                self.skipped.add(TEXT_SKIPPED.format(mode=mode))
+        unread = match_substring(self.plan) is None if mode == 'substring' else self._exact_name() is None
+        if unread and 'name' in tables and self._holds('fts_name'):
+            self.skipped.add(NAMES_SKIPPED[mode])
+
+    def _holds(self, table: str) -> bool:
+        return self.segment.conn.execute(f'SELECT 1 FROM {table} JOIN doc d ON d.id = {table}.rowid '
+                                         f'WHERE 1 = 1{self.filters} LIMIT 1', self.params).fetchone() is not None
+
+    def _exact_name(self) -> str | None:
+        """The folded whole name exact mode compares: one word without `*`, or one quoted phrase."""
+        plan = self.plan
+        if len(plan.terms) == 1 and not plan.phrases and not plan.terms[0].prefix:
+            return plan.terms[0].fold
+        return fold(plan.phrases[0]) if len(plan.phrases) == 1 and not plan.terms else None
+
+    def _whole_names(self, row: tuple) -> set[str]:
+        """The names a name document stands for: its label (which may be cut), the indexed name, and for an import
+        the function name after `DLL!`."""
+        raw = self.segment.conn.execute('SELECT raw FROM fts_name WHERE rowid = ?', (row[0],)).fetchone()[0]
+        return {fold(row[4]), raw, raw.partition('!')[2] if row[1] == 'import' else raw}
 
     def _candidate(self, row: tuple, table: str, tier: int, reason: str, field_: str, detail: str = '',
                    snippet: str = '') -> Candidate:
@@ -134,7 +170,12 @@ class _Reader:
             self.found[candidate.doc_id] = candidate
 
     def _fetch(self, table: str, expression: str, snippet: bool) -> list[tuple]:
-        base = f'FROM {table} JOIN doc d ON d.id = {table}.rowid WHERE {table} MATCH ?{self.filters}'
+        # CROSS JOIN: the matches first, then their documents. With a kind filter SQLite would walk every document of
+        # the kind and ask the full-text table about each.
+        base = f'FROM {table} CROSS JOIN doc d ON d.id = {table}.rowid WHERE {table} MATCH ?{self.filters}'
+        # The rank of a text found by another reading only. `shown` weighs nothing: of leads that are equal in all
+        # that `rank.sort_key` compares before bm25, one that only shows the word, as `a\nT b` shows `\nt`, comes last.
+        rank = f'bm25({table}, {", ".join("0" if c == "shown" else "1" for c in TABLE_COLUMNS[table])})'
         params = [expression, *self.params]
         conn, cap = self.segment.conn, self.limits.candidate_cap
         count = conn.execute(f'SELECT count(*) FROM (SELECT 1 {base} LIMIT ?)', (*params, cap + 1)).fetchone()[0]
@@ -143,23 +184,25 @@ class _Reader:
             first = conn.execute(f'SELECT {DOC_COLUMNS}, 0.0{snip} {base} ORDER BY d.id LIMIT ?',
                                  (*params, BROAD_PAGE)).fetchall()
             raise _TooBroad([self._candidate(r[:10], table, 3, '', '', snippet=r[11]) for r in first])
-        return conn.execute(f'SELECT {DOC_COLUMNS}, bm25({table}){snip} {base} ORDER BY bm25({table}), d.id',
+        return conn.execute(f'SELECT {DOC_COLUMNS}, {rank}{snip} {base} ORDER BY {rank}, d.id',
                             params).fetchall()
 
     def _names(self) -> None:
         plan, mode = self.plan, self.plan.mode
-        if mode in ('auto', 'words', 'exact', 'prefix'):
+        explicit = any(t.prefix for t in plan.terms) or mode == 'prefix'
+        if mode in ('auto', 'words', 'exact', 'prefix', 'similar'):
             strict = _strict(_prefixed(plan) if mode == 'prefix' else plan)
-            explicit = any(t.prefix for t in plan.terms) or mode == 'prefix'
             expression = None if explicit else match_words(strict, 'fts_name')
             single = plan.terms[0].fold if len(plan.terms) == 1 and not plan.phrases else None
+            if mode == 'exact':
+                single = self._exact_name()
             for row in self._fetch('fts_name', expression, False) if expression else ():
-                exact = single is not None and fold(row[4]) == single
+                exact = single is not None and (fold(row[4]) == single or single in self._whole_names(row))
                 if mode == 'exact' and not exact:
                     continue
                 self._keep(self._candidate(row, 'fts_name', 0 if exact else 1, 'exact-id' if exact else 'name-words',
                                            'name', 'full name' if exact else ''))
-        if mode in ('auto', 'prefix') and (plan.last_prefix or mode == 'prefix' or any(t.prefix for t in plan.terms)):
+        if mode not in ('exact', 'substring') and (plan.last_prefix or explicit):
             expression = match_words(_prefixed(plan) if mode == 'prefix' else plan, 'fts_name')
             for row in self._fetch('fts_name', expression, False) if expression else ():
                 self._keep(self._candidate(row, 'fts_name', 2, 'name-prefix', 'name'))
@@ -168,12 +211,24 @@ class _Reader:
             for row in self._fetch('tri_name', expression, False) if expression else ():
                 self._keep(self._candidate(row, 'tri_name', 2, 'name-substring', 'name'))
 
+    def _word_plan(self) -> QueryPlan:
+        return _prefixed(self.plan) if self.plan.mode == 'prefix' else self.plan
+
     def _words(self, table: str, tier: int, reason: str, field_: str) -> None:
         if self.plan.mode in ('exact', 'substring'):
             return
-        expression = match_words(_prefixed(self.plan) if self.plan.mode == 'prefix' else self.plan, table)
-        for row in self._fetch(table, expression, True) if expression else ():
-            self._keep(self._candidate(row[:11], table, tier, reason, field_, snippet=row[11]))
+        expression = match_words(self._word_plan(), table)
+        rows = self._fetch(table, expression, True) if expression else []
+        own = self._own_ranks(RANK_TABLES[table]) if rows else {}
+        for row in rows:
+            self._keep(self._candidate((*row[:10], own.get(row[0], row[10])), table, tier, reason, field_,
+                                       snippet=row[11]))
+
+    def _own_ranks(self, table: str) -> dict[int, float]:
+        """bm25 of the documents whose own text matches, without the length of its other readings."""
+        return dict(self.segment.conn.execute(
+            f'SELECT d.id, bm25({table}) FROM {table} CROSS JOIN doc d ON d.id = {table}.rowid '
+            f'WHERE {table} MATCH ?{self.filters}', (match_words(self._word_plan(), table), *self.params)))
 
     def _signatures(self) -> None:
         # Words and phrases must all occur and no excluded word may: a phrase-only plan has no words, and `all([])`
@@ -199,7 +254,7 @@ class _Reader:
         if len(found) > self.limits.candidate_cap:
             raise _TooBroad([self._candidate(r, 'doc', 3, '', '') for r in found[:BROAD_PAGE]])
         for row in found:
-            self._keep(self._candidate(row, 'doc', 3, '', ''))
+            self._keep(self._candidate(row, 'doc', 3, 'browse', ''))
 
     def _identities(self) -> None:
         for term in self.plan.identity:
@@ -245,7 +300,7 @@ class _Reader:
 def parse_snippet(raw: str) -> tuple[str, tuple[tuple[int, int], ...]]:
     """Plain text and integer highlight spans from an FTS5 snippet with STX/ETX markers."""
     text, spans, start, size = [], [], None, 0
-    for part in _MARKS.split(raw):
+    for part in _MARKS.split(hit_part(raw)):
         if part == '\x02':
             start = size
         elif part == '\x03':
@@ -253,7 +308,7 @@ def parse_snippet(raw: str) -> tuple[str, tuple[tuple[int, int], ...]]:
                 spans.append((start, size))
             start = None
         else:
-            clean = sanitize_text(part, 1 << 20)
+            clean = sanitize_text(restore_separators(part), 1 << 20)
             text.append(clean)
             size += len(clean)
     joined = ''.join(text)
@@ -303,6 +358,15 @@ class _Run:
         for segment in self.segments.values():
             if segment is not None:
                 segment.close()
+
+    def rva(self, subject: str, side: str) -> int | None:
+        """The RVA that the index builder computed for a function; None when no index of this project holds it."""
+        segment = self.segment('fn')
+        if segment is None:
+            return None
+        row = segment.conn.execute("SELECT rva FROM doc WHERE kind = 'function' AND subject = ? AND side = ?",
+                                   (subject, side)).fetchone()
+        return row[0] if row else None
 
     def pairing(self, c: Candidate):
         head = c.group.partition(':')[0]
@@ -384,7 +448,16 @@ class SearchService:
     def counterpart_hints(self, run_id: str | None = None) -> tuple[CounterpartHint, ...]:
         if not fuzzy.available():
             return ()
-        older, newer = expand.rename_candidates(expand.PairIndex.build(self.service.project, run_id))
+        run = self._run(self.build_request(run_id), run_id)
+        try:
+            return self._hints(run.index)
+        finally:
+            run.close()
+
+    def _hints(self, index: expand.PairIndex) -> tuple[CounterpartHint, ...]:
+        if not fuzzy.available():
+            return ()
+        older, newer = expand.rename_candidates(index)
         return fuzzy.counterpart_hints(older, newer, limits=self.limits)
 
     # -- search
@@ -408,9 +481,11 @@ class SearchService:
         run = self._run(plan_request, run_id)
         warnings: list[str] = []
         try:
-            leads, broad = self._leads(run, request, [g for g in wanted if state[g] in ('indexed', 'truncated')], cancel)
+            skipped: set[str] = set()
+            searched = [g for g in wanted if state[g] in ('indexed', 'truncated')]
+            leads, broad = self._leads(run, request, searched, cancel, skipped)
             suggestions = self._suggestions(run, request, leads, warnings)
-            hints = self.counterpart_hints(run_id) if plan.mode == 'similar' and request.expand else ()
+            hints = self._hints(run.index) if plan.mode == 'similar' and request.expand else ()
             ordered = leads if broad else rank.order(leads, request.sort)
             hits = tuple(self._hit(run, request, lead, broad) for lead in ordered[offset:offset + request.limit])
         finally:
@@ -420,7 +495,8 @@ class SearchService:
             warnings.append(BROAD_WARNING.format(n=len(ordered)))
         statuses = [state[s.group] for s in plan_request.specs
                     if _relevant(s, plan) and (s.buildable or plan.kinds or s.group in self._required_groups)]
-        status = self._status(plan, len(ordered), broad, statuses, suggestions or hints, warnings)
+        status = self._status(plan, len(ordered), broad, statuses, suggestions or hints, skipped)
+        warnings += sorted(skipped)
         return SearchResult(
             status=status, coverage=coverage, hits=hits,
             total=None if broad else len(ordered), total_capped=broad,
@@ -437,10 +513,13 @@ class SearchService:
         if self._attention is not None:
             result, _signals, note = self._attention(project)
             ranks = {e.match_id: e.rank for e in result.entries} if result is not None else {}
-        return _Run(plan_request, builds.segment_directory(plan_request, self.cache_root), index, ranks,
-                    len(ranks), result is not None, note, self._comparable)
+        run = _Run(plan_request, builds.segment_directory(plan_request, self.cache_root), index, ranks,
+                   len(ranks), result is not None, note, self._comparable)
+        run.index = replace(index, rva_of=run.rva)
+        return run
 
-    def _leads(self, run: _Run, request: SearchRequest, groups: list[str], cancel) -> tuple[list[Lead], bool]:
+    def _leads(self, run: _Run, request: SearchRequest, groups: list[str], cancel,
+               skipped: set[str]) -> tuple[list[Lead], bool]:
         found: list[Candidate] = []
         broad = False
         for group in sorted(groups):
@@ -449,8 +528,10 @@ class SearchService:
             segment = run.segment(group)
             if segment is None:
                 continue
+            reader = _Reader(segment, request.plan, run.index, self.limits)
             try:
-                found += _Reader(segment, request.plan, run.index, self.limits).candidates()
+                found += reader.candidates()
+                skipped |= reader.skipped
             except _TooBroad as exc:
                 found, broad = exc.first, True
                 break
@@ -478,7 +559,7 @@ class SearchService:
         rank_ = None
         if lead.attention_rank is not None:
             rank_ = Attention(rank=lead.attention_rank, of=max(lead.attention_of, lead.attention_rank))
-        expansion = (expand.expansion(lead.match, rank_, run.attention_note)
+        expansion = (expand.expansion(lead.match, rank_, run.attention_note, run.index.rva_of)
                      if request.expand and lead.match is not None else None)
         reasons = ('unranked: too many documents match',) if broad else rank.rank_reasons(lead, run.attention_note)
         return SearchHit(hit_id='h-' + domain_id('search-hit', 1, lead.key)[:24], tier=lead.tier,
@@ -507,7 +588,7 @@ class SearchService:
         return tuple(NameSuggestion(name=candidates[i].display, edits=edits, locator=_locator(run, candidates[i]))
                      for i, edits in picks)
 
-    def _status(self, plan, total, broad, states, extras, warnings) -> str:
+    def _status(self, plan, total, broad, states, extras, skipped) -> str:
         if plan.mode == 'similar' and not fuzzy.available():
             return 'unsupported'
         if broad:
@@ -519,7 +600,7 @@ class SearchService:
             return 'partial' if incomplete else 'ok'
         if incomplete:
             return 'indexing' if not any(s in ('indexed', 'truncated') for s in states) else 'partial'
-        return 'no-results'
+        return 'partial' if skipped else 'no-results'  # what was not searched is not shown to be absent
 
     def _cursor(self, plan_request, request: SearchRequest, offset: int) -> str:
         body = {'k': plan_request.index_key, 'q': request.plan.digest(), 's': request.sort, 'o': offset}
@@ -557,8 +638,10 @@ def _interpreted(plan: QueryPlan) -> str:
     parts = []
     words = [t.nfc + ('*' if t.prefix else '') for t in plan.terms]
     if words:
-        last = f' (the last word "{plan.terms[-1].nfc}" also matches as a prefix)' if plan.last_prefix else ''
-        parts.append('all of: ' + ', '.join(words) + last)
+        parts.append('all of: ' + ', '.join(words))
+        if plan.last_prefix:
+            but = only_whole(words[-1])
+            parts[0] += f' (the last word "{words[-1]}" also matches as a prefix{but and f"; {but}"})'
     parts += [f'phrase "{p}"' for p in plan.phrases]
     if plan.excludes:
         parts.append('without: ' + ', '.join(plan.excludes))
@@ -566,19 +649,23 @@ def _interpreted(plan: QueryPlan) -> str:
         if values:
             parts.append(f'{label}: {", ".join(values)}')
     parts.append(f'scope: {plan.scope}')
-    return '; '.join(parts)[:300]
+    parts += [read for t in plan.terms if not t.prefix and (read := address_readings(t.nfc))]
+    return '; '.join(parts)
 
 
 def _locator(run: _Run, c: Candidate) -> Locator:
     head = c.group.partition(':')[0]
     linked = expand.function_locator(run.index, c.subject) if head in FUNCTION_LINKED else None
     if linked is not None:
+        if linked.rva is None and linked.address is None and c.rva is not None:  # the builder's own
+            linked = linked.model_copy(update={'rva': c.rva})
         return linked.model_copy(update={'scheme': SCHEME[c.kind] if c.kind in ('string', 'capability', 'rule') else 'function'})
     return Locator(scheme=SCHEME[c.kind], side=c.side, rva=c.rva, source_ref=f'{c.group}#{c.ref}')
 
 
 def _evidence(run: _Run, c: Candidate, plan: QueryPlan, lead: Lead) -> Evidence:
-    snippet, spans = parse_snippet(c.snippet) if c.snippet else (c.display, name_spans(c.display, plan))
+    raw = c.snippet.replace('\n', ' ') if c.table == 'fts_code' else c.snippet  # code is shown on one line
+    snippet, spans = parse_snippet(raw) if raw else (c.display, name_spans(c.display, plan))
     reasons = [Reason(code=c.reason, field=c.field, detail=c.detail)] if c.reason else []
     if c.group == 'raw' and c.kind == 'string':
         reasons.append(Reason(code='delta', field='string', detail='added' if c.side == 'newer' else 'deleted'))

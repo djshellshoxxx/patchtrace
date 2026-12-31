@@ -31,7 +31,16 @@ NORM_VERSION = 'norm/1'
 #    calls when it may hold an absolute address, found by value and by relocations of any type, or an RVA added to a
 #    register. The `eh` document holds the digest of a GCC/LLVM exception table and what its types name.
 #    A trap in filler to which that code or a landing pad leads counts as code.
-INGEST_REVISION = 7
+# 8 (2026-12-30): the `eh` document (version 2) holds what the tables of a Microsoft C++ handler (FuncInfo,
+#    form 3 and 4) say, and the dword of a stack cookie. Handler data of any other form, and what lies behind
+#    those that were read, are named as not read; revision 7 kept only the address of the handler. The
+#    document can have 16 KiB instead of 4. A trap to which a C++ handler returns counts as code. The document
+#    lists the .pdata parts of a function that has several.
+# 9 (2026-12-30): `bb.succ` holds the cases of a jump table in table order, read from the image (RM4-1), and
+#    how many of them are certain. A `switch` whose table was not read is recorded as such.
+# 10 (2026-12-30): the `eh` document lists the .pdata part of every function, also a single one: the extent that
+#    the analysed body does not show.
+INGEST_REVISION = 10
 INS_VERSION = 'ins/1'
 DB_NAME = 'ir.sqlite3'
 MANIFEST_NAME = 'manifest.json'

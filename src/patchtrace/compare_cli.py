@@ -1,12 +1,13 @@
 """`patchtrace compare`: the primary Ghidriff analysis for one project pair (docs/specs/cli-project-compare.md s.4).
 
-Qt-free dispatcher; `cli_commands/compare.py` is the registry adapter. The flow is the one `cli._run_pair` runs
+Qt-free dispatcher; `cli_commands/compare.py` is the registry adapter. The flow is the one `series_run.run_pair` runs
 for `series create --run` and the desktop runs for F5: `backend.run_comparison`, then `prepare_analysis` and
 `apply_import`; a result the service rejects is quarantined; a failed, cancelled or identical run is recorded.
-`_run_pair` itself cannot force a new run and returns neither the run nor a cancellation, so the flow is repeated
+`run_pair` itself cannot force a new run and returns neither the run nor a cancellation, so the flow is repeated
 here and tests/test_compare_cli.py pins that both record the same project. Exit codes: 0 compared or already
-compared, 2 invalid runtime flags (checked before the project is opened), 3 failed run or locked project,
-5 cancelled. The target binaries are analysed statically by the external runtime and never executed.
+compared, 2 invalid runtime flags (checked before the project is opened) or a damaged bundled runtime (checked
+right before it would start), 3 failed run or locked project, 5 cancelled. The target binaries are analysed
+statically by the external runtime and never executed.
 """
 from __future__ import annotations
 
@@ -57,17 +58,36 @@ def register(sub: _SubParsersAction, common, handlers: dict) -> ArgumentParser:
     return parser
 
 
+def _refuse_damaged_bundle(config, cancel: threading.Event | None = None) -> None:
+    """The window's check before a run: a damaged bundled runtime is not started and no run is recorded."""
+    from .backend_bundle import BundleCancelled
+    from .runtime_discovery import require_bundle_ok
+    try:
+        require_bundle_ok(config, cancel)
+    except BundleCancelled:
+        raise CliError(CANCELLED, 'cancelled before the analysis started') from None
+    except ValueError as exc:
+        raise CliError(ENVIRONMENT, str(exc)) from None
+
+
 def backend_config(args: Namespace):
-    """`BackendConfig` from the runtime flags, built as `series create --run` builds it, then fully checked."""
+    """`BackendConfig` from the runtime flags, built as `series create --run` builds it, then fully checked.
+    The bundle's own paths give the isolated bundle mode, as in the window."""
     from . import backend
+    from .runtime_discovery import bundle_config
     from .symbols import cli_args as symbol_args
     if not TIMEOUT_RANGE[0] <= args.timeout <= TIMEOUT_RANGE[1]:
         raise CliError(ENVIRONMENT, f'--timeout must be between {TIMEOUT_RANGE[0]} and {TIMEOUT_RANGE[1]} seconds')
     config = backend.BackendConfig(python_executable=args.python, ghidra_dir=args.ghidra_dir,
                                    timeout_seconds=args.timeout, **symbol_args.backend_kwargs(args),
                                    cache_dir=str(args.cache_dir.resolve()) if args.cache_dir else '')
+    given = bool(args.python and args.ghidra_dir)  # an empty flag is a mistake, not a choice of the bundle
+    if given:
+        config = bundle_config(config)
     errors = backend._config_errors(config)  # run_comparison would record a failed run for these; refuse earlier
     if errors:
+        if given:
+            _refuse_damaged_bundle(config)  # its line has the way out, "select a Python" would not
         raise CliError(ENVIRONMENT, '; '.join(errors))
     return config
 
@@ -101,8 +121,8 @@ def _progress(event) -> None:
 
 
 def _run(service, config, cancel: threading.Event):
-    """One comparison through the backend and the service; returns the run as it now stands in the project and the
-    analyst state its result replaced (None when there was none)."""
+    """One comparison through the backend and the service; returns the run as it now stands, the analyst state its
+    result replaced (None when there was none) and the note for a run that could not be recorded ('' otherwise)."""
     from . import backend
     from .cli_backend_progress import CliBackendProgress
     snapshot = service.project.model_copy(deep=True)
@@ -112,18 +132,17 @@ def _run(service, config, cancel: threading.Event):
             if cancel.is_set():
                 raise ValueError('PT-CANCEL: cancelled before normalization')
             saved = service.apply_import(service.prepare_analysis(raw_path, run))
-            return next(item for item in service.project.runs if item.id == run.id), saved
+            return next(item for item in service.project.runs if item.id == run.id), saved, ''
         except Exception as exc:
             if _must_preserve_output(service, run):
                 raise
-            run = backend.quarantine_failed_run(service.root, run, str(exc))
+            run = backend.quarantine_failed_run(service.root, run, exc)
             if cancel.is_set():
                 run = run.model_copy(update={'status': 'cancelled'})
         except BaseException:  # a second Ctrl+C during the commit: nothing is recorded, the output is kept aside
             _keep_interrupted_output(service, run)
             raise
-    service.record_terminal_run(run)
-    return run, None
+    return run, None, service.try_record_terminal_run(run)
 
 
 def _must_preserve_output(service, run) -> bool:
@@ -147,6 +166,8 @@ def _keep_interrupted_output(service, run) -> None:
         backend.quarantine_failed_run(service.root, run, 'PT-CANCEL: interrupted before the result was committed; '
                                       'partial output retained in quarantine')
     except (ValueError, OSError):
+        pass
+    if (service.root / 'runs' / run.id).exists():
         print('compare: the interrupted output could not be moved to quarantine; it is left under runs/',
               file=sys.stderr)
 
@@ -179,13 +200,21 @@ def _finished(args: Namespace, base: dict[str, Any], service, run, saved, noted)
     return OK
 
 
-def _unfinished(args: Namespace, base: dict[str, Any], root: Path, run) -> int:
+def _unfinished(args: Namespace, base: dict[str, Any], root: Path, run, note: str = '') -> int:
     kept = output_dir(root, run.id)
-    result = base | {'error': run.error, 'error_code': error_code(run.error), 'output_dir': kept}
-    print(f'error: {safe(run.error or f"comparison {run.status}", 4000)}', file=sys.stderr)
-    text = (f'comparison {run.status}: run {run.id} was recorded; earlier results are unchanged'
+    reason, _, unrecorded = note.partition('\n')
+    error, status = run.error, run.status
+    if note and status == 'identical':   # nothing failed but the save; `identical` is not an envelope status
+        error, status = f'PT-STORAGE: {unrecorded}', 'failed'
+    result = base | {'error': error, 'error_code': error_code(error), 'output_dir': kept}
+    for line in (reason or run.error or f'comparison {run.status}', unrecorded):
+        if line:
+            print(f'error: {safe(line, 4000)}', file=sys.stderr)
+    recorded = 'could not be recorded' if note else 'was recorded'
+    text = (f'comparison {run.status}: run {run.id} {recorded}; earlier results are unchanged'
             + (f'; its output is kept under {kept}' if kept else ''))
-    _emit(args, 'compare', run.status, result, [], text)
+    warnings = [unrecorded] if unrecorded and args.json else []   # text mode has said it on stderr
+    _emit(args, 'compare', status, result, warnings, text)
     return CANCELLED if run.status == 'cancelled' else RUNTIME
 
 
@@ -197,8 +226,9 @@ def dispatch(args: Namespace, cancel: threading.Event) -> int:
             return _reused(args, service.project, existing)
         noted = service.note_places()
         with _first_ctrl_c_cancels(cancel):
-            run, saved = _run(service, config, cancel)
+            _refuse_damaged_bundle(config, cancel)
+            run, saved, note = _run(service, config, cancel)
         base = {'ran': True, 'forced': existing is not None, 'run_id': run.id, 'status': run.status}
-        if run.status in DONE:
+        if run.status in DONE and not note:
             return _finished(args, base, service, run, saved, noted)
-        return _unfinished(args, base, service.root, run)
+        return _unfinished(args, base, service.root, run, note)

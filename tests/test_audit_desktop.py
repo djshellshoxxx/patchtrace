@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 from PySide6.QtCore import QSettings, Qt, QTimer
 from PySide6.QtWidgets import QApplication, QMessageBox
+from qt_support import widgets_of
 
 from patchtrace import ui
 from patchtrace.service import ProjectService
@@ -64,7 +65,7 @@ def test_offline_confirmation_renders_bundle_name_as_plain_text(qtbot, tmp_path,
     seen = {}
 
     def inspect():
-        box = next(w for w in QApplication.topLevelWidgets() if isinstance(w, QMessageBox) and w.isVisible())
+        box = next(w for w in widgets_of(QApplication.topLevelWidgets) if isinstance(w, QMessageBox) and w.isVisible())
         seen['format'] = box.textFormat()
         box.button(QMessageBox.StandardButton.No).click()
 

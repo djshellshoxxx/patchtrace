@@ -1,7 +1,6 @@
-"""Which test files a pytest session leaves out (importable; tests/conftest.py is not). `--suite-slice K/N` deals all test
-files over N sessions: the suite takes longer than one CI job may. `--listed-files-only` does not look at files
-that are no argument: pytest reads the whole folder again for every argument, about 0.2 s each with 1,000 files, and
-tools/qt_gate.py passes hundreds. A file neither rule knows is always collected."""
+"""Which test files a pytest session leaves out (importable; tests/conftest.py is not). `--listed-files-only` does not look
+at files that are no argument: pytest reads the whole folder again for every argument, about 0.2 s each with 1,000 files,
+and tools/suite_gate.py and tools/qt_gate.py pass hundreds. A file that the rule does not know is always collected."""
 from __future__ import annotations
 
 import os
@@ -22,18 +21,6 @@ def test_files() -> list[str]:
 test_files.__test__ = False
 
 
-def other_slices(spec: str, files: list[str]) -> frozenset[str]:
-    """The sorted files that slice `K/N` (1-based) leaves to the other slices; dealt round-robin, so that each slice gets
-    heavy and light files."""
-    try:
-        index, count = (int(part) for part in spec.split('/'))
-    except ValueError:
-        raise ValueError(f'--suite-slice must look like K/N, got {spec!r}') from None
-    if not 1 <= index <= count:
-        raise ValueError(f'--suite-slice K/N needs 1 <= K <= N, got {spec!r}')
-    return frozenset(files) - frozenset(files[index - 1::count])
-
-
 def not_listed(arguments: list[str], files: list[str], folder: Path) -> frozenset[str]:
     """The files that none of the arguments names; empty when an argument is no file, because then pytest searches."""
     named = [folder / argument.split('::')[0] for argument in arguments]
@@ -44,9 +31,7 @@ def not_listed(arguments: list[str], files: list[str], folder: Path) -> frozense
 
 
 def left_out(config) -> frozenset[Path]:
-    names: frozenset[str] = frozenset()
-    if (spec := config.getoption('--suite-slice')) is not None:  # an empty value is a mistake, not "all files"
-        names |= other_slices(spec, test_files())
-    if config.getoption('--listed-files-only'):
-        names |= not_listed(config.args, test_files(), config.invocation_params.dir)
+    if not config.getoption('--listed-files-only'):
+        return frozenset()
+    names = not_listed(config.args, test_files(), config.invocation_params.dir)
     return frozenset(TESTS / name for name in names)

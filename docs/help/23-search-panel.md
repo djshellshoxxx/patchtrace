@@ -8,6 +8,7 @@ Controls, as labelled in the panel:
 - **Side**: `Both`, `Older` or `Newer`. Results keep their side.
 - **Scope**: `Everything indexed` or `Changed only`.
 - **Mode**: `Auto`, `Words`, `Exact`, `Prefix`, `Substring` or `Similar`.
+  `Exact` compares a whole name with one word or one quoted phrase. `Substring` looks for fragments of 3 characters or more inside names; a quoted phrase is one fragment. Both look at names only: strings, notes, code and other text are not searched, and an empty result then says so instead of reporting absence.
 - **Sort**: `Relevance`, `Change`, `Name` or `Address`.
 - Typing searches after a short pause; **Enter** searches immediately. **Cancel** stops a running search or build. The status line then says *Cancelled. Earlier results are unchanged.*
 - **Build index** rebuilds the search index. It does not rerun the binary analysis.

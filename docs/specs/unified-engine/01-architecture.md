@@ -50,11 +50,12 @@ Without E1 (no Ghidra configured, or extraction failed) the pipeline still runs 
 | `ir/pe_tables.py` | `.pdata` RUNTIME_FUNCTION and base-relocation parsing via `VerifiedArtifactReader` | `artifact_bytes`, `pe_overview` | S1 |
 | `ir/reader.py` | `IrReader`: columnar `FunctionTable`, CSR adjacency, on-demand blocks/instructions | ir.schema | S1 |
 | `extract/ghidra_script.py` | runs INSIDE the external Python; stdlib + pyghidra/Ghidra only; never imports `patchtrace`; modes `gzf`, `analyze`, `decompile` (S3b) | stdlib, pyghidra (external) | S1 (decompile mode S3) |
-| `extract/runner.py` | private dirs, script copy, argv/env, `jobs.run_process`, progress file, output guard, ingest call, S3b session | `jobs`, `backend` (env builders), ir.ingest | S1 |
+| `extract/runner.py` | private dirs, script copy, argv/env, `jobs.run_process`, progress file, output guard, ingest call, S3b session | `jobs`, `backend` (env builders), `backend_bundle` and `runtime_discovery` (fast check of a bundled runtime, 2026-12-30), ir.ingest | S1 |
 | `ladder/passes.py` | pass table P01..P19 (key fn, gate, tier, tags) | ir.reader, registry | S2 |
 | `ladder/engine.py` | ladder driver to fixpoint, uniqueness gates, provenance | passes, propagate, groups | S2 |
 | `ladder/propagate.py` | neighbour cascade, call-site implied matches with votes/conflicts, thunk-target | ir.reader | S2 |
 | `ladder/groups.py` | N:M duplicate and ICF alias groups | ir.reader | S2 |
+| `ladder/lookalikes.py` | what look-alikes call: which crosswise pairs are refused (04 s5, `ladder/8`) | state | S2 |
 | `ladder/blocking.py` | candidate generation for 60k images (size/token/MinHash buckets) | ir.reader | S5 |
 | `ladder/residual.py` | P16 reference vectors, P17 BB votes, P18 layout gaps, P19 assignment with rejection | blocking, assign | S5 |
 | `ladder/assign.py` | pure-Python LAP (Jonker-Volgenant style) with reject cost, bucket cap L-24 | stdlib | S5 |
@@ -93,6 +94,8 @@ the owner performs exact-key pointer selection, then task work builds the view. 
 resolved request. Synchronous `make_plan` / `prepare` compose the same steps for CLI callers. Repeated loads
 may reuse only an internally completed manual digest after checking every exact immutable manual snapshot;
 source selection without manual evidence must never supply an empty digest for a nonempty manual snapshot.
+
+Amended 2026-12-30: a load of the Unified panel captures without opening a file (`capture_plan(..., read_files=False)` returns `CapturedInputs`); task work reads and verifies the inputs, the raw output and the ProgramIR manifests (`read_plan`) before it resolves the identity (07, § on loads).
 
 ```python
 def execute(req: UnifiedRequest, cancel: Event, emit: Callable[[StageEvent], None]) -> WorkerOutput:   # UnifiedRunThread

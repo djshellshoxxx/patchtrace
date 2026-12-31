@@ -268,6 +268,13 @@ class InventoryDialog(QDialog):
         widget.setAccessibleName(DESCRIPTIONS[key])
         apply_tip(widget, 'kb.inventory.' + key)
 
+    @staticmethod
+    def _tip_edit(spin, key):
+        """The line edit inside a spin box is a control of its own for assistive technology."""
+        spin.lineEdit().setAccessibleName(DESCRIPTIONS[key])
+        spin.lineEdit().setToolTip(spin.toolTip())
+        spin.lineEdit().setAccessibleDescription(spin.accessibleDescription())
+
     def _button(self, key, title, action):
         button = self.buttons[key] = QPushButton(title)
         button.setAutoDefault(False)
@@ -353,8 +360,7 @@ class InventoryDialog(QDialog):
         self.source_page = QSpinBox()
         self._tip(self.source_page, 'source_page')
         self.source_page.setRange(1, 100000)
-        self.source_page.lineEdit().setAccessibleName(DESCRIPTIONS['source_page'])
-        self.source_page.lineEdit().setToolTip(self.source_page.toolTip())
+        self._tip_edit(self.source_page, 'source_page')
         self.source_page.valueChanged.connect(partial(self._edited, 'source_page'))
         page_label = PlainLabel('&Source page', elide=False)
         page_label.setBuddy(self.source_page)
@@ -401,8 +407,7 @@ class InventoryDialog(QDialog):
         self.revision.setRange(0, 2**31 - 1)
         self.revision.setSpecialValueText('Current revision required')
         self.revision.setValue(revision or 0)
-        self.revision.lineEdit().setAccessibleName(DESCRIPTIONS['revision'])
-        self.revision.lineEdit().setToolTip(self.revision.toolTip())
+        self._tip_edit(self.revision, 'revision')
         self.revision.valueChanged.connect(partial(self._edited, 'revision'))
         target.addRow('Exact investigation revision', self.revision)
         layout.addLayout(target)

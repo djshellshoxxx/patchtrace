@@ -148,10 +148,10 @@ def _signal_sets(service, enrichment: EnrichmentStore, cancel: threading.Event):
         return (), f'B1 signals could not be computed ({exc.code})'
 
 
-def _secondary_sets(enrichment: EnrichmentStore) -> tuple:
+def _secondary_sets(enrichment: EnrichmentStore, pair: tuple[str, str]) -> tuple:
     from ..secondary.store import current_sets
     try:
-        return tuple(match_set for _entry, match_set in current_sets(enrichment))
+        return tuple(match_set for _entry, match_set in current_sets(enrichment, pair=pair))
     except (EnrichmentError, ValueError, sqlite3.Error):
         return ()
 
@@ -246,10 +246,11 @@ def collect(service, enrichment: EnrichmentStore, *, named: Sequence[str] = (), 
     contexts, entries = _contexts(source, computed, assume, kev)
     tools = _Down(*(ChannelStatus(channel=c, state='not-run', reason=TOOLS_NOT_READ)
                     for c in ('strings', 'capa', 'build')))
+    stored = () if pairing else _secondary_sets(enrichment, (older_sha, newer_sha))
     return Collected(
         project_id=project.id, revision=project.revision, older_sha256=older_sha, newer_sha256=newer_sha,
         ghidriff_run_id=run.id, raw_sha256=run.raw_sha256, advisory=source, changes=CodeEvidence(lexical, typed),
         tools=tools, kev=kev,
         calls=GhidriffCalls(rows, pe.import_delta(older, newer) if both else None, budget=budget),
-        pairing=pairing or GhidriffPairing(rows, _secondary_sets(enrichment)), contexts=contexts,
+        pairing=pairing or GhidriffPairing(rows, stored), contexts=contexts,
         advisory_observations=entries, notes=((note,) if note else ()) + kev_notes + retained.warnings)

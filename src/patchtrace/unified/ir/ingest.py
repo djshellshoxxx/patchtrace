@@ -12,9 +12,10 @@ import hashlib
 import json
 import os
 from bisect import bisect_right
-from collections.abc import Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from operator import itemgetter
 from pathlib import Path
 from typing import Protocol
 
@@ -35,6 +36,7 @@ from .features import (
     sequence_key,
 )
 from .ins import encode_instructions, encode_text
+from .labels import CODE, FOREIGN, MAYBE, OWN, REACH, WIDTH, pieces
 from .mdindex import flow_graph_md, md_key
 from .operands import (
     STATE_LOCATED,
@@ -47,6 +49,7 @@ from .operands import (
     classify_operand,
     mask_instruction,
 )
+from .parts import Parts
 from .records import (
     FnRec,
     bad,
@@ -57,6 +60,21 @@ from .records import (
     parse_header,
     parse_json_line,
 )
+from .switches import (
+    ADDRESSES,
+    End,
+    Lead,
+    Read,
+    Switch,
+    Tables,
+    TooMuch,
+    Work,
+    computed_jumps,
+    reached,
+    remember,
+    switches,
+    trimmed,
+)
 
 FLUSH_EVERY = 500
 MAX_WARNINGS = 64
@@ -66,7 +84,12 @@ class PeView(Protocol):
     image_base: int
     size_of_image: int
     warnings: list[str]
+    primaries: Mapping[int, object]     # by the entry of the function: those that have a .pdata range
+    prefix_loader: Read | None
 
+    def section_of(self, rva: int) -> object | None: ...
+    def in_range_of(self, entry: int, rva: int) -> bool: ...
+    def function_at(self, rva: int) -> int | None: ...
     def reloc_in(self, low: int, high: int) -> bool: ...
     def is_executable(self, rva: int) -> bool: ...
     def extent(self, entry: int, ranges) -> int: ...
@@ -143,7 +166,7 @@ def _lines(path: Path, limits: UnifiedLimits) -> Iterator[bytes]:
 class _Tables:
     """Buffered rows of one side; flushed to SQLite every FLUSH_EVERY functions."""
 
-    def __init__(self, connection) -> None:
+    def __init__(self, connection, pe: PeView) -> None:
         self.db = connection
         self.fn: list[tuple] = []
         self.bb: list[tuple] = []
@@ -152,6 +175,20 @@ class _Tables:
         self.ref: list[tuple] = []
         self.ins: list[tuple] = []
         self.calls: list[tuple] = []        # (fid, site, target_rva, import_key, kind) until callees are resolved
+        # (fid, entry of the function, `Switch.leads`, blocks) of the jumps without known targets, until all
+        # functions are known
+        self.open_jumps: list[tuple[int, int, tuple[Lead, ...] | None, list[int]]] = []
+        # (fid, block, the evidence for the end of its tables, whether it has no other), until the tables of all
+        # functions are known
+        self.table_ends: list[tuple[int, int, tuple[End, ...], bool]] = []
+        # (fid, entry of the function, block that begins there, `Switch.labels`), also until then
+        self.labels: list[tuple[int, int, int | None, Switch]] = []
+        self.table_starts: set[tuple[int, int, int]] = set()  # (rva, fid, form)
+        self.arrays: dict[int, list[int]] = {}  # where an address of code stands -> the functions that name it
+        self.parts = Parts(pe.function_at, pe.eh_for, bool(pe.primaries))
+        # `.pdata` function -> the functions there with a computed jump, or with code that was left out
+        self.jumping: dict[int, list[int]] = {}
+        self.table_work = Work()
         self.mnemonics: set[str] = set()
         self.rva_to_fid: dict[int, int] = {}
         self.counts = {'functions': 0, 'blocks': 0, 'instructions': 0, 'call_edges': 0, 'strings': 0, 'consts': 0,
@@ -176,6 +213,19 @@ def _import_key(imported: dict | None) -> str | None:
     return f'{imported["dll"].lower()}!{name}'
 
 
+def _near_labels(pe: PeView, data: Iterable[int]) -> list[int]:
+    """The addresses in `data` behind which an address of code can stand: the image has a base relocation
+    there. In an image without relocations only the first value counts."""
+    if pe.reloc_in(0, pe.size_of_image):
+        return [rva for rva in data if pe.reloc_in(rva, rva + REACH)]
+    return [rva for rva in data if _names_code(pe, rva)]
+
+
+def _names_code(pe: PeView, rva: int) -> bool:
+    """Whether an address of code stands at a place."""
+    return pe.is_executable(int.from_bytes(pe.prefix_loader(rva, WIDTH), 'little') - pe.image_base)
+
+
 def _jump_tables(record: FnRec) -> tuple[frozenset[int], frozenset[int]]:
     """Where the code can read the entries of a jump table, `MOV/MOVSXD r,[base + index*4 ..]` with a reference to an
     image address, and the blocks that its computed jumps reach (03 s12.6)."""
@@ -193,7 +243,7 @@ def _with_uncovered(eh: str | None, rest) -> str:
     document = {**json.loads(eh or '{"v":1}'), 'uncovered': [rest.size, rest.digest]}
     if rest.raw is not None:
         document['uncovered_raw'] = rest.raw
-    for name in ('imports', 'at', 'calls'):
+    for name in ('imports', 'at', 'calls', 'spans'):
         if (value := getattr(rest, name)) is not None:
             document[f'uncovered_{name}'] = value
     return json.dumps(document, sort_keys=True, separators=(',', ':'))
@@ -222,19 +272,21 @@ def _process(record: FnRec, fid: int, pe: PeView, limits: UnifiedLimits, tables:
     h0 = h1 = h2 = h3 = hm = hms = md_td = md_bu = None
     n_bb = n_edge = loops = 0
     n_insn = len(record.insns)
+    reads, targets = _jump_tables(record)
+    rest = pe.uncovered(record.rva, record.ranges, reads, targets)
     if record.raw is None:
         flags |= schema.FN_FLAGS['truncated' if record.truncated else 'oversize']
         tables.limits_hit.add('fn-truncated' if record.truncated else 'fn-oversize')
     else:
         h0, h1, h2, h3, hm, hms, n_bb, n_edge, loops, md_td, md_bu, flags = _keys_and_rows(
-            record, fid, pe, limits, tables, flags, base_pointer_is_frame(pe.eh_for(record.rva), record.insns))
+            record, fid, pe, limits, tables, flags,
+            base_pointer_is_frame(pe.eh_for(record.rva), record.insns), rest is not None)
     for site, target, key, kind in record.calls:
         tables.calls.append((fid, site, target, key, schema.CALL_KIND_CODES[kind]))
     for site, sha, length, prefix in record.strings:
         tables.str.append((fid, site, sha, length, prefix))
     tables.counts['strings'] += len(record.strings)
     extent, eh = pe.extent(record.rva, record.ranges), pe.eh_for(record.rva)
-    rest = pe.uncovered(record.rva, record.ranges, *_jump_tables(record))
     if rest is not None:
         extent, flags = 2, flags | schema.FN_FLAGS['uncovered-code']
         eh = _with_uncovered(eh, rest)
@@ -259,7 +311,7 @@ def _process(record: FnRec, fid: int, pe: PeView, limits: UnifiedLimits, tables:
 
 
 def _keys_and_rows(record: FnRec, fid: int, pe: PeView, limits: UnifiedLimits, tables: _Tables, flags: int,
-                   rbp_frame: bool):
+                   rbp_frame: bool, hidden: bool):
     raw = record.raw
     rvas = check_instruction_layout(record)
     mnemonics = [insn.mnem for insn in record.insns]
@@ -320,7 +372,19 @@ def _keys_and_rows(record: FnRec, fid: int, pe: PeView, limits: UnifiedLimits, t
     hmv, hmsv = sequence_key(kept_mnemonics), multiset_key(kept_mnemonics)
     if kept == 0:
         h1v = h2v = h3v = hmv = hmsv = None
-    n_bb, n_edge, loops, md_td, md_bu = _blocks(record, fid, rvas, l1_chunks, skipped, tables, limits)
+    data = {row[4] for row in ref_seen if row[3] == schema.REF_KIND_CODES['data']}
+    found = _switches(record, fid, rvas, pe, tables, hidden, data)
+    starts = [block.rva for block in record.blocks]
+    first = starts.index(record.rva) if record.rva in starts else None
+    tables.labels += [(fid, record.rva, first, item) for item in found if item.labels]
+    found = [item for item in found if not item.labels]
+    cases = {item.ord: item for item in found if item.leads == ()}
+    tables.table_ends += [(fid, item.ord, item.ends, len(item.tables) == 1) for item in found if item.ends]
+    tables.table_starts.update((rva, fid, form) for item in found for rva, form in item.starts)
+    unknown = [item for item in found if item.leads != ()]
+    if unknown:                             # `leads` are those of the function
+        tables.open_jumps.append((fid, record.rva, unknown[0].leads, [item.ord for item in unknown]))
+    n_bb, n_edge, loops, md_td, md_bu = _blocks(record, fid, rvas, l1_chunks, skipped, cases, tables, limits)
     if mask_missing:
         flags |= schema.FN_FLAGS['mask-missing']
     if unlocated:
@@ -332,7 +396,38 @@ def _keys_and_rows(record: FnRec, fid: int, pe: PeView, limits: UnifiedLimits, t
     return h0, h1v, h2v, h3v, hmv, hmsv, n_bb, n_edge, loops, md_td, md_bu, flags
 
 
-def _blocks(record: FnRec, fid: int, rvas: list[int], l1_chunks, skipped, tables: _Tables, limits: UnifiedLimits):
+def _switches(record: FnRec, fid: int, rvas: list[int], pe: PeView, tables: _Tables, hidden: bool,
+              data: set[int]) -> list[Switch]:
+    """`switches` for one function. What that tells about the others is taken down, too."""
+    parts, home = tables.parts, pe.function_at(record.rva)
+    outward = {site: target for site, target, _key, _kind in record.calls if target is not None}
+    for rva, insn in zip(rvas, record.insns, strict=True):
+        if rva in outward and insn.mnem.startswith('J') and 'COMPUTED' not in insn.flow:
+            parts.link(rva, outward[rva])
+    if home is not None and record.blocks and (hidden or any(computed_jumps(record, rvas))):
+        tables.jumping.setdefault(home, []).append(fid)
+    if pe.prefix_loader is None:
+        return []
+    near = _near_labels(pe, data)
+    for rva in near:
+        if _names_code(pe, rva):
+            remember(tables.arrays.setdefault(rva, []), fid)
+    found = switches(
+        record, rvas, pe.prefix_loader, pe.image_base, lambda rva: pe.section_of(rva) is not None,
+        pe.is_executable, lambda rva: _belongs(record, pe, rva), tables.table_work,
+        parts=parts, hidden=hidden, near=near)
+    parts.reach(home, None if hidden or home != record.rva else reached(record, rvas, found))
+    return found
+
+
+def _belongs(record: FnRec, pe: PeView, rva: int) -> bool:
+    """Whether an address lies in the function: in its analysed body or in its .pdata range."""
+    place = bisect_right(record.ranges, rva, key=itemgetter(0)) - 1
+    return pe.in_range_of(record.rva, rva) or place >= 0 and rva < sum(record.ranges[place])
+
+
+def _blocks(record: FnRec, fid: int, rvas: list[int], l1_chunks, skipped, cases: dict[int, Switch],
+            tables: _Tables, limits: UnifiedLimits):
     blocks = record.blocks
     if not blocks:
         return 0, 0, 0, None, None
@@ -361,7 +456,11 @@ def _blocks(record: FnRec, fid: int, rvas: list[int], l1_chunks, skipped, tables
         for k in body:
             stream.add(l1_chunks[k])
         mnemonics = [record.insns[k].mnem for k in indexes if not skipped[k]]
-        succ_json = json.dumps([[t, schema.EDGE_KIND_CODES[kind]] for t, kind in pairs], separators=(',', ':'))
+        successors: list = [[t, schema.EDGE_KIND_CODES[kind]] for t, kind in pairs]
+        if i in cases:
+            successors.append({'tables': cases[i].tables, 'sure': cases[i].sure}
+                              | ({'chosen': True} if cases[i].chosen else {}))
+        succ_json = json.dumps(successors, separators=(',', ':'))
         tables.bb.append((fid, i, block.rva, block.length, block.n_insn, stream.value() if body else None,
                           multiset_key(mnemonics) if mnemonics else None, succ_json))
     tables.counts['blocks'] += len(blocks)
@@ -408,7 +507,7 @@ def ingest(jsonl: Path, expect: ExpectedSide, limits: UnifiedLimits = DEFAULT_LI
     connection = schema.create_database(db_path)
     try:
         connection.execute('BEGIN')
-        tables = _Tables(connection)
+        tables = _Tables(connection, expect.pe)
         footer = None
         previous = -1
         size_of_image = header.size_of_image
@@ -438,7 +537,7 @@ def ingest(jsonl: Path, expect: ExpectedSide, limits: UnifiedLimits = DEFAULT_LI
         if footer is None:
             raise fail('no-footer')
         _check_footer(footer, tables)
-        return _finish(connection, db_path, header, expect, tables, limits, footer, created_utc)
+        return _finish(connection, db_path, header, expect, tables, limits, budget, footer, created_utc)
     except BaseException:
         connection.close()
         _discard(out_dir)   # cancel, timeout, hostile input or a cap: no half-written sidecar stays in the directory
@@ -465,9 +564,210 @@ def _check_footer(footer, tables: _Tables) -> None:
                            reason='footer-mismatch')
 
 
-def _finish(connection, db_path: Path, header, expect: ExpectedSide, tables: _Tables, limits: UnifiedLimits, footer,
-            created_utc: str | None) -> IrBuildResult:
+def _settled_tables(tables: _Tables, known: Tables, read: dict[int, list[range]]
+                    ) -> Iterator[tuple[int, int, list[tuple[int, int | None]] | None]]:
+    """(fid, block, `settle` for each of its tables) of the switches whose tables end earlier, or are certain for
+    longer, now that the tables of all functions are known (03 s12.10). None: that took too much work. `read` gets
+    the places of the entries that are compared for the jumps of each function."""
+    for fid, number, ends, alone in tables.table_ends:
+        try:
+            settled = [known.settle(end, fid, alone) for end in ends]
+        except TooMuch:
+            settled = None
+        else:
+            read.setdefault(fid, []).extend(
+                range(end.start, end.start + cases * (end.step or end.width), end.step or end.width)
+                for end, (cases, _sure) in zip(ends, settled, strict=True))
+        if settled != [(end.cases, end.sure) for end in ends]:
+            yield fid, number, settled
+
+
+def _known_labels(tables: _Tables, pe: PeView, budget: Budget
+                  ) -> Iterator[tuple[int, int, list[tuple[End, Sequence[int | None]]]]]:
+    """(fid, block, the labels of the function that are some). Which addresses can lead into the function is known
+    now that the direct jumps of all functions are (`Parts`). For a function without `.pdata` the next known one
+    tells where it ends."""
+    entries, fids = sorted(tables.rva_to_fid), list(tables.rva_to_fid)
+
+    def ends(rva: int, fid: int) -> bool:
+        """Whether another function names an array of addresses that begins here."""
+        homes = {pe.function_at(fids[other]) for other in tables.arrays.get(rva, ())}
+        return any(tables.parts.related(pe.function_at(fids[fid]), home) is False for home in homes)
+
+    for fid, entry, first, item in tables.labels:
+        home, behind, known = pe.function_at(entry), _next_entry(entries, entry, pe), []
+
+        def kind(case: int | None, home=home, entry=entry, first=first, behind=behind) -> str | None:
+            if case is None or case >= 0:
+                return None if case is None else CODE if case == first else OWN
+            if found := tables.parts.kind(home, -case):
+                return found
+            # Without `.pdata` every function can be another part of this one.
+            inside = CODE if home is not None or -case in tables.rva_to_fid else MAYBE
+            return OWN if home is None and entry < -case < behind else inside
+
+        for array in item.labels:
+            budget.tick(len(array.entries))
+            end, kinds = array.end, [kind(case) for case in array.entries]
+            if array.form != ADDRESSES or not kinds:
+                own = max((place + 1 for place, name in enumerate(kinds) if name == OWN), default=0)
+                own = max(own, end.own)
+                if own or not array.unsure:
+                    size = next((place for place in range(own, len(kinds)) if kinds[place] == FOREIGN), len(kinds))
+                    known.append((end._replace(cases=size, own=own), array.entries[:size]))
+                continue
+            for piece in pieces(array.entries, kinds, array.compared, item.loose):
+                start, size = end.start + piece.first * WIDTH, len(piece.entries)
+                size = next((place for place in range(piece.labels, size) if ends(start + place * WIDTH, fid)), size)
+                known.append((end._replace(start=start, cases=size, own=piece.own), piece.entries[:size]))
+        if known:
+            yield fid, item.ord, known
+
+
+def _unrecovered_switches(tables: _Tables, pe: PeView) -> Iterator[tuple[int, int]]:
+    """(fid, block) of the jumps without known targets that a jump table feeds (03 s12.10)."""
+    entries = sorted(tables.rva_to_fid)
+    for fid, entry, leads, blocks in tables.open_jumps:
+        if leads is None or any(_is_jump_table(lead, entry, entries, tables, pe) for lead in leads):
+            yield from ((fid, number) for number in blocks)
+
+
+def _is_jump_table(lead: Lead, entry: int, entries: list[int], tables: _Tables, pe: PeView) -> bool:
+    """Whether a table that the function at `entry` names leads into that function, or to code that may be a part
+    of it. Entries of other functions make an array of function pointers. An absolute address of other code does
+    too: GCC, clang and MSVC write a `switch` with 4-byte entries, and only `goto *labels[i]` with addresses.
+    (Go writes a `switch` with addresses. Its cases lead into the function itself, which counts here.)"""
+    behind = _next_entry(entries, entry, pe)
+
+    def inside(rva: int) -> bool:
+        return rva != entry and (pe.in_range_of(entry, rva) if entry in pe.primaries else entry < rva < behind)
+
+    if lead.absolute:
+        return any(map(inside, lead.rvas))
+    return any(rva not in tables.rva_to_fid or inside(rva) for rva in lead.rvas)
+
+
+def _next_entry(entries: list[int], entry: int, pe: PeView) -> int:
+    following = bisect_right(entries, entry)
+    return entries[following] if following < len(entries) else pe.size_of_image
+
+
+def _successors(connection, place: Sequence[int]) -> tuple[list, dict]:
+    """(edges, what is stored behind them about jump tables)."""
+    (succ,) = connection.execute('SELECT succ FROM bb WHERE fid=? AND ord=?', tuple(place)).fetchone()
+    edges = json.loads(succ)
+    return edges, edges.pop() if edges and type(edges[-1]) is dict else {}
+
+
+def _store_tables(connection, place: Sequence[int], edges: list, item: dict) -> None:
+    succ = json.dumps([*edges, item], separators=(',', ':'))
+    connection.execute('UPDATE bb SET succ=? WHERE fid=? AND ord=?', (succ, *place))
+
+
+def _store_switches(connection, tables: _Tables, pe: PeView, budget: Budget) -> None:
+    """What `bb.succ` says about jump tables and depends on the other functions (03 s12.10)."""
+    fids, work = list(tables.rva_to_fid), Work()
+    work.function = work.image
+
+    def spend(units: int) -> None:
+        budget.tick(units)
+        work.spend(units)
+
+    def parts(one: int, other: int) -> bool:
+        return tables.parts.related(pe.function_at(fids[one]), pe.function_at(fids[other])) is not False
+
+    labels = [(fid, items) for fid, _number, items in _known_labels(tables, pe, budget)]  # at the first block
+    known = Tables(tables.table_starts, parts, spend)
+    read: dict[int, list[range]] = {}
+    for *place, settled in _settled_tables(tables, known, read):
+        edges, found = _successors(connection, place)
+        if settled is None:
+            _store_tables(connection, place, edges, {'tables': [], 'sure': []})
+            continue
+        cases, sure = [], []
+        for table, (length, count) in zip(found['tables'], settled, strict=False):
+            cases.append(trimmed(table[:length]))
+            sure.append(count if len(cases[-1]) == length else min(count or 0, len(cases[-1])))
+        missing = found['tables'][len(cases):]    # an empty one, which stands for a table that is not known
+        sure += [0] * len(missing)
+        _store_tables(connection, place, edges, {'tables': cases + missing, 'sure': sure})
+    for place in _unrecovered_switches(tables, pe):
+        _store_tables(connection, place, _successors(connection, place)[0], {'tables': [], 'sure': []})
+    named: dict[int, list[tuple[End, list[int | None]]]] = {}
+    for fid, items in labels:
+        # An empty one stands for labels that are not known. One that is empty now held those of another
+        # function.
+        try:
+            kept = [(end, trimmed(table[:known.settle(end, fid, False)[0]])) for end, table in items]
+            kept = [item for item, (_end, whole) in zip(kept, items, strict=True) if item[1] or not whole]
+        except TooMuch:
+            kept = [(items[0][0], [])]
+        if kept:
+            named[fid] = kept
+    shared = _labels_of_parts(connection, tables, named, read, spend)
+    for fid in sorted({*named, *shared}):
+        arrays = [table for _end, table in named.get(fid, ())] + shared.get(fid, [])
+        edges, found = _successors(connection, (fid, 0))
+        _store_tables(connection, (fid, 0), edges, {**found, 'labels': arrays})
+    tables.table_work.exceeded |= work.exceeded
+
+
+def _labels_of_parts(connection, tables: _Tables, named: dict[int, list[tuple[End, list[int | None]]]],
+                     read: dict[int, list[range]], spend: Callable[[int], None]) -> dict[int, list[list[int | None]]]:
+    """fid -> the labels that another part of the function names. The jump that reads them can be in this one, so its
+    row must not say that nothing has changed (03 s12.10, "Parts of a function"). What is compared for a jump of
+    this part is left out."""
+    parts, fids = tables.parts, list(tables.rva_to_fid)
+    found: dict[int, list[tuple[End, list[int | None]]]] = {}
+    out: dict[int, list[list[int | None]]] = {}
+
+    def blocks(fid: int) -> list[int]:
+        rows = connection.execute('SELECT rva FROM bb WHERE fid=? ORDER BY ord', (fid,)).fetchall()
+        spend(len(rows))
+        return [rva for rva, in rows]
+
+    try:
+        for fid, arrays in named.items():
+            home = parts.function_at(fids[fid])
+            if home is None:
+                continue
+            here, placed = blocks(fid), []
+            leads: dict[int, list[int]] = {}  # function -> the arrays with an address in it
+            for number, (end, table) in enumerate(arrays):
+                spend(len(table))
+                placed.append((end, [case if case is None else here[case] if case >= 0 else -case for case in table]))
+                for other in {parts.function_at(rva) for rva in placed[-1][1] if rva is not None} - {None}:
+                    leads.setdefault(other, []).append(number)
+            for other in sorted({home, *parts.links.get(home, ()), *leads}):
+                spend(1)
+                same = parts.related(home, other)
+                if same is None and (parts.headless(home) or parts.headless(other)):
+                    numbers = leads.get(other, ())  # the frame allows it, and one of them is a cold part
+                else:
+                    numbers = range(len(placed)) if same else ()
+                for reader in tables.jumping.get(other, ()) if numbers else ():
+                    if reader != fid:
+                        spend(len(numbers))
+                        found.setdefault(reader, []).extend(placed[number] for number in numbers)
+        for fid, arrays in found.items():
+            ordinal = {rva: number for number, rva in enumerate(blocks(fid))}
+            spend(sum(map(len, read.get(fid, ()))))
+            compared = {place for places in read.get(fid, ()) for place in places}
+            for end, table in arrays:
+                spend(1 + len(table))
+                rest = [None if rva is None or end.start + place * end.width in compared else ordinal.get(rva, -rva)
+                        for place, rva in enumerate(table)]
+                if not table or (rest := trimmed(rest)):
+                    out.setdefault(fid, []).append(rest)
+    except TooMuch:
+        return {fid: [[]] for readers in tables.jumping.values() for fid in readers}
+    return out
+
+
+def _finish(connection, db_path: Path, header, expect: ExpectedSide, tables: _Tables, limits: UnifiedLimits,
+            budget: Budget, footer, created_utc: str | None) -> IrBuildResult:
     tables.flush()
+    _store_switches(connection, tables, expect.pe, budget)
     resolved = []
     for fid, site, target, key, kind in tables.calls:
         callee = tables.rva_to_fid.get(target) if target is not None else None
@@ -496,6 +796,9 @@ def _finish(connection, db_path: Path, header, expect: ExpectedSide, tables: _Ta
         warnings.append(f'sanitized-text-fields: {tables.sanitized}')
     if tables.l2_unlocated:
         warnings.append(f'l2-unlocated-operands: {tables.l2_unlocated}')
+    if tables.table_work.exceeded:
+        tables.limits_hit.add('jump-tables')
+        warnings.append('jump-tables: some jump tables were not read, because that would take too much work')
     manifest = ProgramIrManifest(
         ir_key=key, content_digest=digest, artifact_sha256=header.artifact_sha256,
         program_sha256=header.program_sha256, image_base=header.image_base, size_of_image=header.size_of_image,

@@ -35,7 +35,8 @@ def _rate(cell: dict[str, int]) -> float | None:
 
 
 def tally_pairs(docs: list[dict]) -> tuple[dict[str, dict], dict[str, dict[str, dict]]]:
-    """(per engine, per engine and stratum) counts from every pair row of every shard report."""
+    """(per engine, per engine and stratum) counts from every pair row of every shard report. The pairs of an
+    evaluation that left no report count as attempted, and as blocked or failed."""
     engines: dict[str, dict] = {}
     strata: dict[str, dict[str, dict]] = {}
     for doc in docs:
@@ -45,6 +46,10 @@ def tally_pairs(docs: list[dict]) -> tuple[dict[str, dict], dict[str, dict[str, 
             for row in report['pairs']:
                 _count(engines.setdefault(row['engine'], _tally()), row['status'])
                 _count(strata.setdefault(row['engine'], {}).setdefault(row['stratum'], _tally()), row['status'])
+        for engine, case in S.unfinished_evaluations(doc).items():
+            for stratum in {x['pair_id']: x['stratum'] for x in doc['labels']}.values():
+                _count(engines[engine], case['status'])
+                _count(strata.setdefault(engine, {}).setdefault(stratum, _tally()), case['status'])
     return engines, strata
 
 

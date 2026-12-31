@@ -16,7 +16,7 @@ Product invariants that bind this layer: one main window (a panel is a dock, nev
 
 1.2 `PanelContext` carries the spec and exactly four ports: `ProjectPort` (read-only: `key`, `project`, `busy`, `artifact_paths`, `match_index`), `MutationPort` (`annotate`, `review_match`; the only way a panel changes the project), `NavigationPort` (`select_match`, `reveal_lines`, `show_raw_offset`, `show_pair`, `navigate`, `focus_panel`, `back`, `forward`) and `ShellPort` (`tasks`, `settings`, `theme`, `status`, `announce`, `notice`, `copy_text`, `choose_file`, `spotlight`). `WindowPort` is their union for legacy code. All run on the GUI thread (`gui/ports.py`).
 
-1.3 `PanelController` hooks: `widget`, `focus_target`, `project_changed`, `selection_changed`, `busy_changed`, `capabilities_changed`, `theme_changed`, `show_anchor`, `shutdown`. The Qt base class is to supply no-ops `[planned]`. After a project change the host calls `project_changed` and then, at once, `selection_changed` with the match that the window shows now (2026-12-30): a refresh selects without a signal, and a panel that dropped its function on the project change (Calls, Related) showed none until the analyst selected another match. A controller must therefore accept a match that it was told before, and one that arrives while it still reads the project.
+1.3 `PanelController` hooks: `widget`, `focus_target`, `project_changed`, `selection_changed`, `busy_changed`, `capabilities_changed`, `theme_changed`, `show_anchor`, `shutdown`. The Qt base class is to supply no-ops `[planned]`. After a project change the host calls `project_changed` and then, at once, `selection_changed` with the match that the window shows now (2026-12-30): a refresh selects without a signal, and a panel that dropped its function on the project change (Calls, Related) showed none until the analyst selected another match. A controller must therefore accept a match that it was told before, and one that arrives while it still reads the project. A match review (2026-12-30) leaves the project key as it is and calls neither hook. A controller that shows something which depends on a review status has a `match_reviewed()` hook, which looks itself for what differs: Calls and Search. The host calls it once on a shown panel. It marks a hidden one, which gets `project_changed` when it is shown, except where the controller says that its hook reads nothing (`reviews_without_reading`, Search): then the hidden panel is called too and keeps its results.
 
 1.4 The manifest (`panel_manifest.py`) reserves one `ManifestEntry(id, module, load, area, tabify_with, shortcut)` per planned panel, built or not. Today 14 slots: evidence, unified, search, graph, strings, capabilities, build_env, rules, kb, kev, leads, guide, series, files. Builders never edit the manifest; a placement change is a one-line integrator edit. A built spec MUST agree with its slot on area, tab group and normalized shortcut (rule `placement`).
 
@@ -72,6 +72,8 @@ A built panel that emits an anchor kind no built panel handles is a warning, not
 
 4.2 `ClaimsProfile(banned_stems, banned_words, allowed_phrases)`: stems match word starts, words match whole words, case-insensitive, after sanctioned negations are removed. Presets: `CLAIMS_PAIRING` (bans probab-, likelihood, vulnerab-, exploit and the words "confidence %", safe, secure, fixed, verified, proven, certain; allows "not a vulnerability assessment", "not vulnerabilities", "not a probability") for function-pairing panels, and `CLAIMS_NEUTRAL` (the default). Panels with advisory vocabulary (KB, KEV) define their own profile.
 
+4.3 Text of an analysed file, a project, an import, a provider or a model is never rendered as rich text: not in a label, header, status text, message box, what's-this or tooltip. Qt guesses rich text for tooltips, what's-this and labels, so a tag in a string of the binary would forge a heading or make the program open the path that an `<img>` names. The rule is in `gui/tips.py`. `escaped_tip(text)` is the tooltip of text that is data (no text gives no tooltip). `literal_tip(text)` escapes only when Qt could find markup. `safe_tip(tip)` is what every item model returns for `ToolTipRole` when a function made the tooltip: the paragraph and line breaks of `escaped_tip` pass, any other markup is shown as text. `apply_text_tip(widget, text)` is the one way to give a widget a tooltip that has no registry entry: it also sets the plain accessible description, because Qt reads out the tooltip of a widget without one, markup included (accessibility-baseline.md R-N5). The default cell tooltip of a `VirtualTable` is the escaped cell text. `tests/test_ui_untrusted_markup.py` walks every registered column set, every view of the window and the dialogs with hostile markup, and refuses a `setToolTip`, `setTabToolTip`, `setWhatsThis` or `ToolTipRole` in the source that takes a bare string, and a `setToolTip` on a widget that leaves the description to Qt.
+
 ## 5. Theme and contrast
 
 5.1 Colours are `#rrggbb` strings; `contrast_ratio` is the WCAG relative-luminance ratio (1.0 to 21.0, symmetric). Thresholds: `TEXT_CONTRAST = 4.5` (text) and `NON_TEXT_CONTRAST = 3.0` (borders, focus ring, chip outlines). `ensure_contrast(color, background, fallback)` is the runtime guard: it returns the colour only when it reaches the minimum, else the fallback.
@@ -84,7 +86,7 @@ A built panel that emits an anchor kind no built panel handles is a warning, not
 
 6.2 Dynamic values pass `clean_value`: control characters removed, capped at 200 characters plus an ellipsis, and the final text HTML-escaped once.
 
-6.3 `apply_tooltip(target, id, name=None, **values)` sets tooltip and what's-this; on actions also the status tip; on widgets also the accessible description (the plain text on one line); and sets the objectName to `name` or the id only when it is still empty.
+6.3 `apply_tooltip(target, id, name=None, **values)` sets tooltip and what's-this; on actions also the status tip; on widgets also the accessible description (the What line); and sets the objectName to `name` or the id only when it is still empty.
 
 6.4 Every control of a panel is keyed by a stable tip id under the panel's prefix. Docks and View-menu actions are required to have tips (rule `tip-required`).
 
@@ -97,7 +99,7 @@ the empty string. `VirtualTableModel.headerData` serves its escaped registered
 tooltip for `ToolTipRole`; an empty or unknown id falls back to the column title
 and unit. Display and accessible header text retain the title and unit. This
 recovers the header-help portion of `4a9e32bb490e4b3c000808554988103b4e50aa61`.
-It does not change cell tooltips, table sorting, or shortcut ownership.
+The fallback text goes through `literal_tip` (4.3). It does not change cell tooltips, table sorting, or shortcut ownership.
 
 6.7 `EvidenceController` passes its existing shell port into `EvidencePanel`,
 which supplies that announcer to the matches `StateView`. Standalone panels
@@ -151,12 +153,13 @@ to Previous/Next difference (section 3.7 and GUI plan 8.3).
 
 ### Keyboard sort, palette list and self-test recovery, 2026-12-24
 
-6.11 A focused `VirtualTable` sorts from the keyboard by its current column
+6.11 A focused `RowTable` (each `VirtualTable`, and the Unified table since
+2026-12-30) sorts from the keyboard by its current column
 (Left and Right move it): Alt+Shift+Down ascending, Alt+Shift+Up descending,
 Alt+Shift+Backspace restores the default order. Without a current cell the two
 sort keys do nothing. The keys are handled by the table only, move the same sort
 indicator a header click moves, and keep the current row and selection on their
-rows. The `gui.table` tooltip names them.
+rows. The `gui.table` and `unified.table` tooltips name them.
 
 6.12 The command palette lists up to `PALETTE_RESULTS` (50) matches for a typed
 query and up to `PALETTE_LIST_MAX` (400) entries for an empty query, so every

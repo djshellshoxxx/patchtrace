@@ -89,7 +89,7 @@ def copy_buttons(code):
 def test_the_initial_state_asks_for_a_row_and_disables_what_does_not_apply(code):
     assert code.status.full_text() == CODE_HINT and panes(code) == (CODE_HINT, CODE_HINT)
     assert not code.mode.isEnabled() and not code.previous_hunk.isEnabled() and not code.next_hunk.isEnabled()
-    assert code.hunk_label.full_text() == 'No changes'
+    assert code.hunk_label.full_text() == ''                                # nothing was compared, so nothing is said
 
 
 def test_a_message_replaces_the_code_and_resets_the_hunks(code):
@@ -190,6 +190,40 @@ def test_an_unchanged_function_has_nothing_to_walk(code, world):
     assert code.hunk_label.full_text() == 'No changes' and not code.next_hunk.isEnabled()
     code.next_hunk.click()
     assert code.view.current_hunk == -1
+
+
+def test_the_label_says_no_changes_only_when_the_source_vouches_for_it(code):
+    """No hunk is no proof: the text can be equal, missing, or cut before the first change."""
+    same, equal = ['CALL 0x1000'], [('equal', 0, 1, 0, 1)]
+    code.show_code(shown(same, same, equal, unmarked=pair_text.NO_MARKS, notes=(pair_text.NOT_SHOWN_EQUAL,)))
+    assert code.hunk_label.full_text() == 'No marked changes' and not code.next_hunk.isEnabled()
+    assert code.status.full_text().endswith(pair_text.NOT_SHOWN_EQUAL)
+    code.show_code(shown(same, same, equal))                                # a source that says nothing vouches for nothing
+    assert code.hunk_label.full_text() == 'No marked changes'
+    code.show_code(shown(same, same, equal, unmarked=pair_text.NO_CHANGES))
+    assert code.hunk_label.full_text() == 'No changes'
+    code.show_code(RowCode(unavailable(pair_text.DECOMPILED, 'no text'), unavailable(pair_text.DISASSEMBLY, 'no ir')))
+    assert code.hunk_label.full_text() == 'No code to compare'
+    lines = [f'line {n:06d}' for n in range(40_000)]
+    code.show_code(shown(lines, [*lines[:-1], 'changed'], [('equal', 0, 39_999, 0, 39_999),
+                                                             ('replace', 39_999, 40_000, 39_999, 40_000)]))
+    assert not code.view.hunks and code.hunk_label.full_text() == 'Changes only below the cut'
+    code.show_message(CODE_LOADING)
+    assert code.hunk_label.full_text() == ''
+
+
+def test_every_note_about_the_alignment_fits_in_the_status_line(code):
+    """The notes say what the marks do not, so a cut status line would hide the last ones."""
+    notes = (pair_text.NOT_ALIGNED, pair_text.SAME_TEXT.format(count=64),
+             pair_text.NOT_KNOWN.format(count=4_000),
+             pair_text.NOT_CONFIRMED.format(count=4_000),
+             pair_text.READS_THE_SAME.format(classes='20 block-added, 20 block-removed, 2 call-removed, 10 unknown'),
+             pair_text.NOT_AT_A_LINE.format(classes='20 block-added, 20 block-removed, 4 callee, 3 cfg, 10 constant, 4 string'),
+             pair_text.FACTS_CAPPED, pair_text.OMITTED.format(count=99_999))
+    pair = align_pair(['a'], ['b'], [('replace', 0, 1, 0, 1)])
+    code.show_code(RowCode(unavailable(pair_text.DECOMPILED, pair_text.NO_DECOMP),
+                           CodeChannel(pair_text.DISASSEMBLY, 'Disassembly from ProgramIR (Ghidra 12.0.4)', pair, notes=notes)))
+    assert code.status.full_text().endswith('. '.join(notes))
 
 
 # ---- provenance and copy ---------------------------------------------------------------------------------------------

@@ -211,22 +211,68 @@ _UNCOVERED_TEXT = {
                          'the same code and data in both builds.',
     'uncovered-differs': 'They differ between the builds.',
     'uncovered-unread': 'They could not be read in full, so they were not compared.'}
+# "may have": the jump can lie in code that the analysis did not add to the body, which only names its table
+_SWITCH_TEXT = ('This function has or may have an indirect jump, such as a switch, whose targets could not '
+                'all be compared. It may lead to other code in the newer build.')
 
 
-def row_limitations(facts: ChangeFacts | None) -> list[str]:
-    """What the facts of one row do not cover, as sentences (05 s2.5): the .pdata bytes outside the analysed body."""
-    slugs = facts.limits_hit if facts else ()
-    sizes = dict(found.groups() for slug in slugs if (found := _UNCOVERED.fullmatch(slug)))
-    state = next((slug for slug in _UNCOVERED_TEXT if slug in slugs), None)
+# Why it is unknown whether the exception data are equal, in the order of `facts.eh.REASONS`.
+EH_REASON_TEXT = {
+    'eh-image': 'The table of unwind data (.pdata) of at least one build is damaged or was not read in full.',
+    'eh-damaged': 'Its unwind record was not read in full in at least one build.',
+    'eh-unread': 'The data of its exception handler were not read in full in at least one build.',
+    'eh-handler': 'It could not be shown that its exception handler is the same function in both builds.',
+    'eh-filter': 'It could not be shown that an exception filter is the same function in both builds.',
+    'eh-lsda': 'Its exception table (GCC or LLVM) differs between the builds. Such a difference alone is no proof '
+               'of a change.',
+    'eh-type': 'It could not be shown that its exception tables name the same types in both builds.',
+    'eh-form': 'The two builds hold its C++ exception tables in two formats, which are not compared with each '
+               'other.',
+    'eh-kind': 'The data of its exception handler differ between the builds. Such a difference alone is no proof '
+               'of a change.',
+    'eh-places': 'Its exception tables name places in its code. Those can only be compared when the code is the '
+                 'same in both builds, and that was not shown.',
+    'eh-target': 'It could not be shown that every function that its exception tables name, such as a destructor '
+                 'or a handler, does the same in both builds.',
+    'eh-object': 'It could not be shown that a static object that its exception tables name is the same one in '
+                 'both builds.'}
+
+
+def _eh_limitation(facts: ChangeFacts) -> str | None:
+    if facts.eh != 'unavailable' or facts.verdict == 'not-applicable':
+        return None
+    reasons = [text for slug, text in EH_REASON_TEXT.items() if slug in facts.limits_hit]
+    if not reasons:
+        reasons = ['This result holds no instruction data for this function in at least one build, so they were not '
+                   'compared.' if dict(facts.channels)['C2'] == 'unavailable' else 'This result does not say why.']
+    return ' '.join(('It is not known whether the exception and unwind data of this function are the same in both '
+                     'builds.', *reasons))
+
+
+def _uncovered_limitation(facts: ChangeFacts) -> str | None:
+    """The .pdata bytes outside the analysed body."""
+    sizes = dict(found.groups() for slug in facts.limits_hit if (found := _UNCOVERED.fullmatch(slug)))
+    state = next((slug for slug in _UNCOVERED_TEXT if slug in facts.limits_hit), None)
     if state is None or len(sizes) != 2:
-        return []
+        return None
     old, new = (f'{size} byte{"" if size == "1" else "s"}' for size in (sizes['older'], sizes['newer']))
     count = old if old == new else f'{old} (older) and {new} (newer)'
     text = (f"{count} in this function's .pdata range are not part of its analysed code. This can be an exception "
             f'handler block. {_UNCOVERED_TEXT[state]}')
     if state == 'uncovered-differs' and old == new:
         text += ' A moved call or data address alone can cause that.'
-    return [text]
+    return text
+
+
+def _switch_limitation(facts: ChangeFacts) -> str | None:
+    """The cases of a `switch` that could not all be compared."""
+    return _SWITCH_TEXT if 'switch-not-compared' in facts.limits_hit else None
+
+
+def row_limitations(facts: ChangeFacts | None) -> list[str]:
+    """What the facts of one row do not cover, as sentences (05 s2.5)."""
+    said = (_uncovered_limitation, _switch_limitation, _eh_limitation)
+    return [text for text in (say(facts) for say in said) if text] if facts else []
 
 
 MANUAL_GROUP = 'manual-group:'      # the arbiter's hints on the rows an analyst claim decides (02 s10 item 5)

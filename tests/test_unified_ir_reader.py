@@ -47,6 +47,7 @@ def test_reader_loads_columns_adjacency_and_on_demand_rows(tmp_path):
         assert [i.mnem for i in insns] == ['LEA', 'CALL', 'CMP', 'MOV', 'RET']
         assert insns[0].ops[1].vkind == 4 and insns[0].ops[1].value == 0x2040 and insns[0].ops[1].length == 4
         assert insns[1].flags & 1 and insns[4].flags & 8 and insns[2].ops[1].value == 7
+        assert with_reader.instructions(0, first=2) == insns[:2] and with_reader.instructions(0, first=9) == insns
         assert with_reader.texts(0)[:2] == ['LEA #0', 'CALL #1']
         assert with_reader.mnemonics() == sorted({'LEA', 'CALL', 'CMP', 'MOV', 'RET'})
     finally:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -15,6 +16,7 @@ from unified_s6_helpers import label_doc, mutation_doc  # noqa: E402
 from unified_wire_support import place_pair  # noqa: E402
 
 from patchtrace.unified import pipeline  # noqa: E402
+from patchtrace.unified.addressing import PeLayout  # noqa: E402
 from tools.unified import live_pairs, outcomes  # noqa: E402
 
 
@@ -58,6 +60,20 @@ def test_the_stored_result_of_a_project_reduces_to_outcome_rows_for_both_orienta
     assert any(r.basis and r.truth for r in forward.rows)         # supports joined to their atoms, truth joined to the labels
     assert forward.rows_sha256 == swapped.rows_sha256 and (forward.orientation, swapped.orientation) == ('forward', 'swapped')
     assert outcomes.load(outcomes.dump(outcomes.build('t', 'x', [forward]))).pairs[0].rows == forward.rows
+
+
+def test_ghidriffs_modified_address_pairs_are_read_as_rvas_from_its_own_matches():
+    layout = PeLayout(image_base=0x140000000, size_of_image=0x10000)
+    plan = SimpleNamespace(older_layout=layout, newer_layout=layout)
+
+    def match(older, newer, category='modified'):
+        return SimpleNamespace(category=category, manual=False, older=[SimpleNamespace(address=a) for a in older],
+                               newer=[SimpleNamespace(address=a) for a in newer])
+
+    matches = [match(['0x140001200'], ['140001300']), match(['0x140001400'], ['0x140001400'], 'unchanged')]
+    assert live_pairs.modified_pairs(matches, plan) == frozenset({(0x1200, 0x1300)})
+    mixed = [match(['0x140001200'], ['0x1300'])]
+    assert live_pairs.modified_pairs(mixed, plan) is None          # the address basis cannot be compared: not recorded
 
 
 def test_a_label_document_without_a_unique_planted_function_is_a_contract_error(tmp_path):

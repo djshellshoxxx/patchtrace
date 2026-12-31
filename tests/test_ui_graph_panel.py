@@ -15,7 +15,7 @@ from callgraph_graph_support import project_and_raw, reader_for
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
-from qt_support import HOSTILE_PARAMS, a11y_audit, held, join_gui_threads  # noqa: F401
+from qt_support import HOSTILE_PARAMS, a11y_audit, held, join_gui_threads, widgets_of  # noqa: F401
 
 from patchtrace.callgraph import panel_data as pd
 from patchtrace.callgraph import view_model as vm
@@ -430,7 +430,7 @@ def test_show_anchor_selects_a_known_match_and_refuses_others(qtbot):
 def test_no_top_level_window_is_created(qtbot):
     controller, *_ = start(qtbot)
     select_change(qtbot, controller, 'DriverEntry')
-    extra = [w for w in QApplication.topLevelWidgets() if w.isVisible() and w is not controller.panel]
+    extra = [w for w in widgets_of(QApplication.topLevelWidgets) if w.isVisible() and w is not controller.panel]
     assert extra == []
 
 

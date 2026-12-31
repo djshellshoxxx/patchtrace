@@ -254,6 +254,7 @@ Runner = Callable[[list[str], int, dict[str, str]], tuple]
 STDERR_LINES = 20
 STDERR_CHARS = 4000
 REASON_CHARS = 240
+NO_REPORT = 'the evaluation left no report the shard could take'
 
 
 def default_runner(argv: list[str], timeout: int, env: dict[str, str]) -> tuple[int | None, str, str | None, str]:
@@ -629,6 +630,9 @@ def run_shard(plan: dict, shard: int, *, timeout: int = DEFAULT_TIMEOUT, runner:
                     _absorb(parsed, labels, features, reports)
                 status = _classify(rc, reason, parsed)
                 detail = reason or (f'exit {rc}' if rc else None)
+                taken = any(row['engine'] == engine for report in reports[known:] for row in report.get('engines') or ())
+                if status in ('ok', 'findings', 'skipped') and not taken:
+                    status, reason = 'failed', NO_REPORT   # its pairs were never scored
                 if status in ('timeout', 'failed', 'blocked'):
                     detail = failure_reason(rc, reason, parsed, err)
                     _report_problem(f'evaluate:{engine}', status, detail, err, log)
@@ -755,6 +759,23 @@ def failing_rows(docs: Iterable[dict]) -> list[dict]:
                    if c['status'] not in PASSING), key=lambda c: c['id'])
 
 
+def unfinished_evaluations(doc: dict) -> dict[str, dict]:
+    """engine -> the case row of an evaluation in this shard that left no report for the engine, whatever its status:
+    its pairs (the shard's `labels`) were never scored. The status returned is timeout, failed or blocked."""
+    reported = {row['engine'] for report in doc['reports'] for row in report['engines']}
+    cases = {case['id']: case for case in doc['cases']}
+    out = {}
+    for engine in doc['engines']:
+        case = cases.get(f'evaluate:{engine}')
+        if engine in reported or case is None:
+            continue
+        if case['status'] not in ('timeout', 'failed', 'blocked'):
+            case = {**case, 'status': 'blocked' if case['status'] == 'skipped' else 'failed',
+                    'reason': case['reason'] or NO_REPORT}
+        out[engine] = case
+    return out
+
+
 def merge(docs: list[dict], feature_rows: Sequence[dict] = ()) -> tuple[dict, dict]:
     """(tier-r-report/1 aggregate, tier-r-merge/1 provenance). Both carry deterministic digests. `feature_rows` are the
     documents built from the shards' verified label and output sets; they join `features` of the provenance."""
@@ -789,6 +810,13 @@ def merge(docs: list[dict], feature_rows: Sequence[dict] = ()) -> tuple[dict, di
                 strata.setdefault(stratum, {}).setdefault(engine, []).append(metrics)
         wrong += report['wrong_matches']
         truncated += report['wrong_matches_truncated']
+    for doc in docs:
+        for engine, case in unfinished_evaluations(doc).items():
+            blocked = case['status'] == 'blocked'
+            why = f'shard {doc["shard"]} evaluation {case["status"]}: {case["reason"] or "no reason recorded"}'
+            engine_rows.setdefault(engine, []).append({'engine': engine, 'status': 'blocked' if blocked else 'failed',
+                                                       'version': None, 'runs': 0, 'failures': int(not blocked),
+                                                       'reason': why})
     requested = sorted({e for d in docs for e in d['engines']})
     for engine in requested:
         engine_rows.setdefault(engine, [{'engine': engine, 'status': 'blocked', 'version': None, 'runs': 0,

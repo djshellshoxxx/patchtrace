@@ -35,9 +35,10 @@ from .gui.qt.docks import ControllerBase
 from .gui.qt.labels import PlainLabel, SafeTextView
 from .gui.qt.table import RowTable
 from .gui.registry import PanelContext
-from .tooltips import apply_tooltip, template, tooltip
+from .gui.tips import escaped_tip, literal_tip
+from .tooltips import apply_tooltip, plain_description, template, tooltip
 from .unified import pipeline, read_model
-from .unified.limits import Budget, UnifiedError
+from .unified.limits import Budget, BudgetExhausted, UnifiedError
 from .unified.pair_text import CHANNELS, DECOMPILED, DISASSEMBLY, RowCode, RowCodeSource
 from .unified.read_model import (
     Cancelled,
@@ -58,6 +59,7 @@ FLAG_OFF_REASON = 'Select Enable unified analysis to turn on the unified/enabled
 CODE_HINT = 'Select a row and press Enter to show its code here.'
 CODE_LOADING = 'Loading code...'
 CODE_IN_MAIN = "This row maps to a Ghidriff match; its code is shown in the main window's code panes."
+CODE_NOTHING, CODE_PAST_CUT = 'No code to compare', 'Changes only below the cut'
 CODE_MODES = {DECOMPILED: 'Decompiled C', DISASSEMBLY: 'Disassembly'}
 LOAD_CHANNEL, RUN_CHANNEL, DETAIL_CHANNEL, CODE_CHANNEL = 'unified-load', 'unified-run', 'unified-detail', 'unified-code'
 ACTION_CHANNEL = 'unified-action'   # copy provenance / explain: sidecar reads, newest request wins
@@ -161,9 +163,10 @@ class UnifiedTableModel(QAbstractTableModel):
         spec = spec[section]
         if role == Qt.ItemDataRole.DisplayRole:
             return f'{spec.title}\n{spec.unit}' if spec.unit else spec.title
-        if role in (Qt.ItemDataRole.ToolTipRole, Qt.ItemDataRole.AccessibleTextRole):
-            return f'{spec.title} ({spec.unit})' if spec.unit else spec.title
-        return None
+        if role not in (Qt.ItemDataRole.ToolTipRole, Qt.ItemDataRole.AccessibleTextRole):
+            return None
+        title = f'{spec.title} ({spec.unit})' if spec.unit else spec.title
+        return literal_tip(title) if role == Qt.ItemDataRole.ToolTipRole else title
 
     def flags(self, index):
         if not index.isValid():
@@ -203,7 +206,7 @@ class UnifiedTableModel(QAbstractTableModel):
 
 
 class UnifiedTable(RowTable):
-    """Keyboard: Enter shows the row in the code panes, Ctrl+C copies provenance."""
+    """Keyboard: Enter shows the row in the code panes, Ctrl+C copies provenance, and `RowTable` sorts."""
     activated_row = Signal()
     copy_requested = Signal()
 
@@ -290,6 +293,7 @@ class UnifiedCodeView(QWidget):
         super().__init__(parent)
         self._code: RowCode | None = None
         self._preferred = DECOMPILED
+        self._unmarked = ''
         self.view = CodeDiffView()
         self.view.setObjectName('unified.code_view')
         self.mode = QComboBox()
@@ -301,7 +305,7 @@ class UnifiedCodeView(QWidget):
         self.next_hunk = _button('Next change', 'unified.code_next', 'unified.code_next')
         self.hunk_label = PlainLabel(limit=120, elide=False)   # never cut mid-word: 'No changes' stays readable
         self.hunk_label.setAccessibleName('')       # empty, so a setText announces itself (C6 s1.8)
-        self.status = PlainLabel(wrap=True, limit=600)
+        self.status = PlainLabel(wrap=True, limit=1200)         # every note on the alignment fits
         self.status.setAccessibleName('')
         apply_tooltip(self.mode, 'unified.code_mode')
         apply_tooltip(self.view.panes['older'], 'unified.code_older')
@@ -328,8 +332,8 @@ class UnifiedCodeView(QWidget):
         self.view.set_tokens(tokens)
 
     def show_message(self, text: str) -> None:
-        """No code: one message in both panes, no hunks."""
-        self._code = None
+        """No code: one message in both panes, no hunks. Nothing was compared, so the label says nothing about changes."""
+        self._code, self._unmarked = None, ''
         self.view.set_message(text)
         self.status.setText(text)
         self._refresh_modes()
@@ -353,6 +357,8 @@ class UnifiedCodeView(QWidget):
         channel = code.channel(mode)
         self._refresh_modes()
         self.mode.setCurrentIndex(CHANNELS.index(mode))
+        # what the label says when the view has no change to walk to
+        self._unmarked = CODE_NOTHING if channel.pair is None else CODE_PAST_CUT if channel.pair.hunks else channel.unmarked
         if channel.pair is None:
             self.view.set_message(f'{channel.label} is unavailable: {channel.reason}')
             self.status.setText(f'{channel.label}: unavailable. {channel.reason}')
@@ -382,7 +388,7 @@ class UnifiedCodeView(QWidget):
         count = len(self.view.hunks)
         self.previous_hunk.setEnabled(count > 0)
         self.next_hunk.setEnabled(count > 0)
-        self.hunk_label.setText('No changes' if not count else f'{count} changes' if index < 0
+        self.hunk_label.setText(self._unmarked if not count else f'{count} changes' if index < 0
                                 else f'Change {index + 1} of {count}')
 
 
@@ -412,6 +418,7 @@ class UnifiedPanel(QWidget):
         self.header = PlainLabel(wrap=True, limit=600)
         self.status = PlainLabel(wrap=True, limit=600)
         self.status.setAccessibleName('')   # empty, so a setText announces itself (C6 s1.8)
+        self.run_notice = ''                # what the last run could not do; it follows the state text
         self.banner = SafeTextView('Unified result notices', wrap=True)
         self.banner.setMaximumHeight(72)
         apply_tooltip(self.banner, 'unified.stale_banner')
@@ -658,19 +665,16 @@ class UnifiedPanel(QWidget):
             return
         state, text = read_model.display_state(vm, self.model.shown)
         self.table.setVisible(listing and state != 'U8')
-        if state == 'U8':
-            self.status.setText(text)
-        elif vm.state == 'U3':
-            self.status.setText('')
-        else:
-            self.status.setText(vm.state_text)
+        if state != 'U8':
+            text = '' if vm.state == 'U3' else vm.state_text
+        self.status.setText(' '.join(x for x in (text, self.run_notice) if x))
         self.summary.setText(read_model.summary_text(vm, show_collapsed=self.show_hidden.isChecked())
                              if listing else '')
 
     def update_controls(self, run_enabled: bool, reason: str) -> None:
         self.run_button.setEnabled(run_enabled)
-        base = tooltip('unified.run')
-        self.run_button.setToolTip(base if run_enabled or not reason else f'{base}\nAvailability: {reason}')
+        why = '' if run_enabled or not reason else f'\nAvailability: {reason}'
+        self.run_button.setToolTip(escaped_tip(plain_description('unified.run') + why))
 
     def update_row_controls(self, row: UnifiedRowView | None, *, correct_ok: bool) -> None:
         mapped = row is not None and row.ghidriff_match_id is not None
@@ -736,6 +740,7 @@ class UnifiedController(ControllerBase):
         self._load_generation = 0
         self._resolved_plan = None
         self.last_error = ''
+        self._run_notice = ((), '')     # the project and result of the last run, and what that run could not do
         self.detail_generation = 0
         self.code_generation = 0
         self.action_generation = 0
@@ -859,24 +864,32 @@ class UnifiedController(ControllerBase):
         key = self.port.key()
         configured = self._extraction_configured()
         try:
-            captured = read_model.capture_candidates(service)
+            captured = read_model.capture_candidates(service, read_files=False)
         except UnifiedError:
             captured = None  # retained results remain stale when no current plan can be captured
         except Exception as error:  # noqa: BLE001 - never leave the panel on "Loading" because a capture raised
             self.dirty = False
-            self.panel.show_text_state('U5', f'The unified result could not be produced: PT-UNIFIED-INTERNAL: '
-                                             f'{type(error).__name__}. Earlier results and the primary Ghidriff '
-                                             'results are unchanged.')
+            self._capture_failed(type(error).__name__)
             return
         self.loaded_key, self.dirty = key, False
         self.panel.show_text_state('load', read_model.progress_text('loading', 0, None))
         previous = self._resolved_plan
 
         def resolve(token, _report):
+            """The plan, None when there is nothing to compare with, or the class name of an unexpected failure."""
             if captured is None:
                 return None
+            budget = Budget(cancel=token)
             with gc_paused():
-                return read_model.resolve_best(captured, budget=Budget(cancel=token), previous=previous)
+                try:
+                    read = read_model.read_capture(captured, budget=budget)   # the input files and the raw output
+                except BudgetExhausted:
+                    raise
+                except UnifiedError:
+                    return None
+                except Exception as error:  # noqa: BLE001 - shown as a failed capture, class name only
+                    return type(error).__name__
+                return read_model.resolve_best(read, budget=budget, previous=previous)
 
         self.tasks.submit(
             LOAD_CHANNEL, resolve,
@@ -885,10 +898,17 @@ class UnifiedController(ControllerBase):
     def _plan_loaded(self, service, key, generation, configured, plan) -> None:
         if (self.window.service is not service or key != self.port.key() or generation != self._load_generation):
             return
+        if isinstance(plan, str):
+            self._capture_failed(plan)
+            return
         self._resolved_plan = plan
         request = read_model.request_from_plan(service, plan, extraction_configured=configured)
         self.tasks.submit(LOAD_CHANNEL, lambda token, report: self._load(request, token),
                           on_result=partial(self._loaded, key), on_error=self._load_failed)
+
+    def _capture_failed(self, name: str) -> None:
+        self.panel.show_text_state('U5', f'The unified result could not be produced: PT-UNIFIED-INTERNAL: {name}. '
+                                         'Earlier results and the primary Ghidriff results are unchanged.')
 
     def _loaded(self, key, vm: UnifiedViewModel) -> None:
         if key != self.port.key():
@@ -907,6 +927,8 @@ class UnifiedController(ControllerBase):
         if not vm.rows:
             self._kept = read_model.KeptTable()
         row = self.panel.current_row()
+        told_for, notice = self._run_notice
+        self.panel.run_notice = notice if notice and not vm.stale_reason and told_for == self._run_key(vm.result_id) else ''
         if self.panel.set_view_model(vm):
             self._row_changed(row)  # its detail says why the result is stale
         else:
@@ -963,11 +985,15 @@ class UnifiedController(ControllerBase):
         except Exception as error:  # noqa: BLE001 - class name only
             self._run_error(f'PT-UNIFIED-INTERNAL: {type(error).__name__}')
             return
+        self._run_notice = ((), '')
         self.panel.show_text_state('U2', read_model.progress_text('prepare', 0, None))
         previous = self._resolved_plan
 
         def work(token, report):
-            request = pipeline.resolve_request(captured, cancel=token, previous=previous)
+            try:
+                request = pipeline.resolve_request(captured, cancel=token, previous=previous)
+            except UnifiedError as error:   # returned: only the class of an exception leaves the task thread
+                return None, pipeline.WorkerOutput(None, error, None), None
             output = pipeline.execute(request, token, lambda event: report(event.stage, event.done, event.total))
             return request, output, None if output.staged is None else _StagedGuard(output.staged)
 
@@ -999,6 +1025,8 @@ class UnifiedController(ControllerBase):
                 shutil.rmtree(output.staged, ignore_errors=True)
             return
         try:
+            if request is None:     # never prepared: there is no plan to publish or record
+                raise output.error
             report = pipeline.publish(service, request, output)
         except UnifiedError as error:
             if error.code == 'PT-UNIFIED-CANCEL':
@@ -1010,8 +1038,14 @@ class UnifiedController(ControllerBase):
         except Exception as error:  # noqa: BLE001 - class name only; the panel must leave U2 with a visible failure
             self._run_error(f'PT-UNIFIED-INTERNAL: {type(error).__name__}')
             return
-        self._status(f'Unified analysis finished: {report.status}.')
+        if refused := pipeline.refusal_text(output):
+            self._run_notice = self._run_key(report.result_id), f'{refused}.'
+        self._status(f'Unified analysis finished: {report.status}. {refused}'.rstrip())
         self.reload()
+
+    def _run_key(self, result_id: str | None) -> tuple:
+        service = self.window.service
+        return None if service is None else service.root, result_id
 
     def _run_error_task(self, failure) -> None:
         self._run_error(failure.text)

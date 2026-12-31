@@ -99,6 +99,33 @@ def _names_frame(eh: str | None) -> bool:
     return frame[0] == UNWIND_RBP
 
 
+def stack_frame(eh: str | None) -> tuple[int, int, frozenset[int]] | None:
+    """(bytes of the prologue, bytes of the stack frame, saved registers) by the unwind data of a function, with
+    the vector registers from 16 on. None when they are not known."""
+    try:
+        document = json.loads(eh or '{}')
+        prologue, codes = document['prolog'], bytes.fromhex(document['codes'])
+    except (KeyError, TypeError, ValueError):
+        return None
+    size, saved, place = 0, set(), 0
+    while place < len(codes) - 1:
+        code, info = codes[place + 1] & 15, codes[place + 1] >> 4
+        more = int.from_bytes(codes[place + 2:place + 6], 'little')      # the next one or two slots
+        slots = 1
+        if code == 0:                                                    # PUSH_NONVOL
+            size, saved = size + 8, saved | {info}
+        elif code == 1:                                                  # ALLOC_LARGE
+            size, slots = size + (more if info else (more & 0xffff) * 8), 3 if info else 2
+        elif code == 2:                                                  # ALLOC_SMALL
+            size += info * 8 + 8
+        elif code in (4, 5):                                             # SAVE_NONVOL, and with 32 bits
+            saved, slots = saved | {info}, code - 2
+        elif code in (8, 9):                                             # SAVE_XMM128, and with 32 bits
+            saved, slots = saved | {16 + info}, code - 6
+        place += 2 * slots
+    return prologue, size, frozenset(saved)
+
+
 def _registers(op) -> tuple[bool, list[str]]:
     """(the operand addresses memory, its registers under their 64-bit names)."""
     names = [value.upper() for kind, value in op.objs if kind == 'reg']

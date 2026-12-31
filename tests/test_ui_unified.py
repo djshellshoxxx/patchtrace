@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 from qt_support import (  # noqa: F401  (the fixtures are used by name)
     HOSTILE_PARAMS,
@@ -149,6 +150,30 @@ def test_search_is_debounced_and_decision_filter_is_multi_select(panel, tmp_path
     for key, action in panel.decision_filter.actions_by_key.items():
         action.setChecked(key == 'contested')
     assert panel.model.rowCount() == 1 and panel.model.row_at(0).decision == 'contested'
+
+
+def test_the_keyboard_sorts_by_the_current_column_and_keeps_the_row(panel, tmp_path):
+    panel.set_view_model(ready(tmp_path, rows=[pair(name, rva, materiality='review', classes=['callee'])
+                                               for name, rva in (('beta', 0x1000), ('gamma', 0x2000), ('alpha', 0x3000))]))
+    table, header = panel.table, panel.table.horizontalHeader()
+    chord = Qt.KeyboardModifier.AltModifier | Qt.KeyboardModifier.ShiftModifier
+
+    def shown() -> list[str]:
+        return [panel.model.row_at(row).function_label for row in range(panel.model.rowCount())]
+    default = shown()
+    assert default not in (sorted(default), sorted(default, reverse=True))
+    QTest.keyClick(table, Qt.Key.Key_Down, chord)
+    assert shown() == default  # no current cell, no column to sort by
+    table.setCurrentIndex(panel.model.index(1, 0))
+    for key, order in ((Qt.Key.Key_Down, Qt.SortOrder.AscendingOrder), (Qt.Key.Key_Up, Qt.SortOrder.DescendingOrder)):
+        QTest.keyClick(table, key, chord)
+        assert shown() == sorted(default, reverse=order == Qt.SortOrder.DescendingOrder)
+        assert (header.sortIndicatorSection(), header.sortIndicatorOrder()) == (0, order)
+        [chosen] = table.selectionModel().selectedRows()
+        assert panel.model.row_at(chosen.row()).function_label == default[1]
+    QTest.keyClick(table, Qt.Key.Key_Backspace, chord)
+    assert shown() == default and header.sortIndicatorSection() == -1
+    assert [index.row() for index in table.selectionModel().selectedRows()] == [1]
 
 
 def test_column_sort_orders_by_one_sources_own_values_and_default_returns(panel, tmp_path):
@@ -338,6 +363,31 @@ def test_a_failed_code_read_is_stated_not_hidden(unified):
     controller.row_code = broken
     controller.show_row(unmatched(controller))
     wait_for(lambda: controller.panel.code.status.full_text().startswith('Code could not be read'))
+
+
+def test_a_row_whose_code_is_not_shown_here_is_not_called_unchanged(unified):
+    """No selection, loading, a failed read and code in the main panes: the view compared nothing."""
+    _, controller = loaded_controller(unified)
+    controller.nav = SimpleNamespace(select_match=lambda *a, **k: True)
+    code, seen = controller.panel.code, {}
+
+    def note():
+        seen[code.status.full_text()] = code.hunk_label.full_text()
+
+    def broken(vm, row):
+        raise ValueError('sidecar damaged')
+    controller.row_code = broken
+    note()
+    for row in controller.vm.rows:
+        controller.show_row(row)
+        note()
+    row = unmatched(controller)
+    controller.show_row(row)
+    note()
+    wait_for(lambda: code.status.full_text().startswith('Code could not be read'))
+    note()
+    assert set(seen) >= {ui_unified.CODE_HINT, ui_unified.CODE_LOADING, ui_unified.CODE_IN_MAIN} and len(seen) == 4
+    assert set(seen.values()) == {''}
 
 
 def test_a_mapped_row_goes_to_the_main_panes_and_the_view_says_so(unified):

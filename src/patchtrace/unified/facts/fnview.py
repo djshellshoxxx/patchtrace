@@ -8,20 +8,81 @@ pair is `unavailable` (never `cosmetic` by absence, 05 s5).
 """
 from __future__ import annotations
 
+import json
 from bisect import bisect_right
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from functools import cached_property
 from typing import Literal, NamedTuple
 
 from ..ir import schema
+from ..ir.cxxeh import part_place, span_at
 from ..ir.features import F_CALL, F_NOP, is_direct_branch
 from ..ir.ins import Insn
 from ..ir.reader import BlockRow, ConstRow, IrReader, RefRow, StringRow
+from ..limits import UnifiedError
 
 Side = Literal['older', 'newer']
 FLAG_TINY, FLAG_THUNK, FLAG_IMPORT = (schema.FN_FLAGS[n] for n in ('tiny', 'thunk', 'import'))
 FLAG_OVERSIZE, FLAG_TRUNCATED = schema.FN_FLAGS['oversize'], schema.FN_FLAGS['truncated']
 FLAG_UNLOCATED, FLAG_MASK_MISSING = schema.FN_FLAGS['mask-unlocated'], schema.FN_FLAGS['mask-missing']
+
+
+def corrupt() -> UnifiedError:
+    return UnifiedError('PT-UNIFIED-STORE', 'The IR database holds a malformed row', reason='ir-corrupt')
+
+
+def _parts(eh: str | None) -> list[tuple[int, int]]:
+    """The `parts` of an `eh` document (03 s12.6): (begin, end) of each, as offsets from the entry, ascending."""
+    if eh is None or '"parts"' not in eh:
+        return []
+    try:
+        document = json.loads(eh)
+    except ValueError:
+        return []                   # EH-EQ names the damage
+    found = document.get('parts', []) if isinstance(document, dict) else []
+    if not (isinstance(found, list) and all(isinstance(part, list) and [type(value) for value in part] == [int, int]
+                                            for part in found)
+            and all(a[0] < b[0] for a, b in zip(found, found[1:], strict=False))
+            and (not found or 0 in (begin for begin, _size in found))):
+        raise corrupt()
+    return [(begin, begin + size) for begin, size in found]
+
+
+def spans(entry: int, insns: Iterable[Insn]) -> Iterator[tuple[int, int]]:
+    """(begin, end) of each piece of an analysed body, as offsets from the entry, ascending. Another function can
+    lie between two of them."""
+    begin = end = None
+    for insn in insns:
+        if insn.rva != end:
+            if end is not None:
+                yield begin - entry, end - entry
+            begin = insn.rva
+        end = insn.rva + len(insn.raw)
+    if end is not None:
+        yield begin - entry, end - entry
+
+
+class Places:
+    """Where an address lies in a function: in which part of its .pdata range, and at which offset in that part
+    (`cxxeh.part_place`, 03 s12.6). `sizes` of the parts in the order of their numbers, none for a single one.
+    A handler can go on in code that the analysis did not see, so the analysed `body` (`spans`) is read only for
+    a function without a .pdata entry that was read, and is the extent of that."""
+
+    def __init__(self, entry: int, body: Iterable[tuple[int, int]], eh: str | None) -> None:
+        parts = _parts(eh)
+        self.entry = entry
+        self._spans = parts or list(body) or [(0, 1)]
+        self.begins = [begin for begin, _end in parts] or [0]
+        self._own = self.begins.index(0)
+        own, *others = sorted(parts, key=lambda part: part[0] != 0) or [(0, 1)]
+        self.sizes = [end - begin for begin, end in (own, *others)] if others else []
+
+    def at(self, rva: int) -> tuple[int, int]:
+        return part_place(self.begins, self._own, rva - self.entry)
+
+    def inside(self, rva: int) -> bool:
+        return span_at(self._spans, rva - self.entry) is not None
 
 
 class Call(NamedTuple):
@@ -54,12 +115,19 @@ class FnView:
     h1: bytes | None = None                     # address-masked body key of the whole function (C1)
 
     @cached_property
+    def places(self) -> Places:
+        return Places(self.rva, spans(self.rva, self.insns), self.eh)
+
+    @cached_property
     def calls_at(self) -> dict[int, tuple[Call, ...]]:
-        """The call rows of every call site, sorted (one lookup per call instead of a scan of all calls)."""
+        """The call rows of every call site, sorted (one lookup per call instead of a scan of all calls). A computed
+        jump can have several, some of them to an address that is the entry of no function."""
         out: dict[int, list[Call]] = {}
         for call in self.calls:
             out.setdefault(call.site, []).append(call)
-        return {site: tuple(sorted(rows)) for site, rows in out.items()}
+        # Each callee has an address or an import key, and one site can have callees of both kinds.
+        return {site: tuple(sorted(rows, key=lambda call: (call.rva is None, call.rva or 0, call.key or '', call.kind)))
+                for site, rows in out.items()}
 
     @cached_property
     def _next_calls(self) -> dict[int, int | None]:
@@ -122,12 +190,18 @@ class FnView:
 
 def load_view(reader: IrReader, side: Side, fid: int) -> FnView | None:
     """The view of one function, or None when the IR has no instruction data for it."""
-    functions = reader.functions
-    flags = functions.get('flags', fid) or 0
-    if flags & (FLAG_OVERSIZE | FLAG_TRUNCATED):
+    if (reader.functions.get('flags', fid) or 0) & (FLAG_OVERSIZE | FLAG_TRUNCATED):
         return None
     insns = reader.instructions(fid)
-    if not insns:
+    return view_of(reader, side, fid, insns, reader.texts(fid)) if insns else None
+
+
+def view_of(reader: IrReader, side: Side, fid: int, insns: Sequence[Insn], texts: Sequence[str]) -> FnView | None:
+    """The view over instructions that the caller has decoded: all of them, or the first ones of a long function. A
+    view of the first ones is there to look things up; nothing may be aligned or proved with it."""
+    functions = reader.functions
+    flags = functions.get('flags', fid) or 0
+    if flags & (FLAG_OVERSIZE | FLAG_TRUNCATED) or not insns:
         return None
     rva = functions.get('rva', fid)
     blocks = tuple(reader.blocks(fid)) or (BlockRow(0, insns[0].rva, 1, len(insns), None, None, ()),)
@@ -145,7 +219,7 @@ def load_view(reader: IrReader, side: Side, fid: int) -> FnView | None:
         strings.setdefault(row.site, []).append(row)
     return FnView(
         side=side, fid=fid, rva=rva, size=functions.get('size', fid) or 0, flags=flags, insns=tuple(insns),
-        texts=tuple(reader.texts(fid)), kept=kept, blocks=blocks, block_of=block_of,
+        texts=tuple(texts), kept=kept, blocks=blocks, block_of=block_of,
         block_kept=tuple(tuple(b) for b in per_block), index_of={insn.rva: i for i, insn in enumerate(insns)},
         refs={key: tuple(value) for key, value in refs.items()},
         calls=tuple(Call(row.site, None if row.callee is None else functions.get('rva', row.callee), row.import_key,
@@ -156,7 +230,8 @@ def load_view(reader: IrReader, side: Side, fid: int) -> FnView | None:
 
 def positional_cfg_equal(old: FnView, new: FnView) -> bool:
     """The blocks correspond by ordinal: same block count, and per block the same kept length, the same terminator
-    mnemonic and the same successor list (switch tables included). COS-ADDR/1 and the positional alignment need it."""
+    mnemonic and the same successor list. COS-ADDR/1 and the positional alignment need it. The successors of a
+    `switch` are the set of its targets: which case leads to which one is compared in `layout.compare_cfg`."""
     if len(old.blocks) != len(new.blocks):
         return False
     for number, (block_old, block_new) in enumerate(zip(old.blocks, new.blocks, strict=True)):

@@ -693,26 +693,18 @@ def test_qt_gate_lists_the_files_repeat_times_in_one_session():
             gate.build_command(*bad)
 
 
-def test_qt_gate_shards_cover_every_file_exactly_once_and_reject_bad_specs():
+def test_qt_gate_gives_each_session_files_of_its_own(capsys):
     gate = _qt_gate()
-    files = [f'tests/{name}.py' for name in 'abcdefg']
-    slices = [gate.shard_files(files, f'{k}/3') for k in (1, 2, 3)]
-    assert sorted(f for part in slices for f in part) == files and slices[0] == ['tests/a.py', 'tests/d.py', 'tests/g.py']
-    assert gate.shard_files(files, '1/1') == files
-    for bad in ('0/3', '4/3', '1/0', 'x', '1-3', ''):
-        with pytest.raises(ValueError):
-            gate.shard_files(files, bad)
-
-
-@pytest.mark.parametrize('count', [2, 6])
-def test_qt_gate_deals_the_slow_files_evenly_and_loses_none(count):
-    gate = _qt_gate()
-    files = gate.default_files()
-    assert {f'tests/{name}.py' for name in gate.SLOW_SECONDS} <= set(files), 'remove a renamed file from SLOW_SECONDS'
-    slices = [gate.shard_files(files, f'{k}/{count}') for k in range(1, count + 1)]
-    assert sorted(file for part in slices for file in part) == files
-    seconds = [sum(map(gate.pass_seconds, part)) for part in slices]
-    assert max(seconds) - min(seconds) <= gate.OTHER_SECONDS
+    commands = []
+    for shard in ('1/2', '2/2'):
+        assert gate.main(['--repeat', '2', '--shard', shard, '--processes', '2', '--print-command']) == 0
+        commands += capsys.readouterr().out.splitlines()
+    files = [[word for word in command.split() if word.startswith('tests/')] for command in commands]
+    assert len(commands) == 4 and all(part == part[:len(part) // 2] * 2 for part in files)
+    assert sorted(file for part in files for file in part) == sorted(gate.default_files() * 2)
+    for wrong in (['--shard', '3/2'], ['--processes', '0'], ['--shard', '1/2', 'tests/test_ui.py']):
+        with pytest.raises(SystemExit):
+            gate.main(['--print-command', *wrong])
 
 
 def test_qt_gate_environment_enables_faulthandler_and_offscreen():

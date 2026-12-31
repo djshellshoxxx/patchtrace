@@ -42,6 +42,9 @@ def add_parser(sub) -> argparse.ArgumentParser:
     item = leaf('import', 'apply a document to a project of the same two files: all of it or nothing')
     item.add_argument('file', type=Path, metavar='FILE')
     item.add_argument('--dry-run', action='store_true', help='check everything and report; write nothing')
+    item.add_argument('--replace-reviews', action='store_true',
+                      help='let the document replace reviews and conclusions that differ in the project '
+                           '(default: refuse the document and name them)')
     item = leaf('undo', 'restore the relations a correction replaced (default: the latest correction)')
     item.add_argument('--annotation', metavar='ID', help='the correction record to undo (see `corrections list --json`)')
     return parser
@@ -180,6 +183,20 @@ def _export(args, cancel) -> int:
     return OK
 
 
+def _review_row(change: dict) -> str:
+    old, new = (change['status'][key] or 'none' for key in ('before', 'after'))
+    states = f'{old} -> {new}' if old != new else old
+    replaced = ' (replaced)' if change['replaces'] else ''
+    if change['kind'] == 'relation':
+        name = ' -> '.join(_cell(', '.join(change[side]) or '-', 60) for side in exchange.SIDES)
+        how = ', a correction replaces the relation' if change['correction'] else ''
+        return f'  review of relation {name}: {states}{how}{replaced}'
+    was, now = (_cell(repr(change['conclusion'][key]), 120) if change['conclusion'][key] else 'none'
+                for key in ('before', 'after'))
+    conclusion = f'; conclusion {was} -> {now}' if was != now else ''
+    return f'  review of finding {_cell(change["summary"], 60)}: {states}{replaced}{conclusion}'
+
+
 def _import_text(plan: exchange.ImportPlan, dry_run: bool, written: bool, after: int) -> str:
     counts = plan.corrections.as_dict()
     review = '' if plan.matches is None else (f'; review states: {plan.matches.new} of {plan.matches.total} '
@@ -195,7 +212,7 @@ def _import_text(plan: exchange.ImportPlan, dry_run: bool, written: bool, after:
     rows = [f'  {change["index"]}. {change["action"]} {change["category"]}: '
             f'{_cell(", ".join(change["older"]) or "-", 60)} -> {_cell(", ".join(change["newer"]) or "-", 60)}'
             for change in plan.changes]
-    return '\n'.join([head, *rows])
+    return '\n'.join([head, *rows, *map(_review_row, plan.review_changes)])
 
 
 def _lost_notes(before, project, planned: bool = False) -> list[str]:
@@ -209,7 +226,7 @@ def _import(args, cancel) -> int:
     try:
         noted = service.note_places()
         document = exchange.read_document(args.file)
-        plan = exchange.plan_import(service, document, cancel.is_set)
+        plan = exchange.plan_import(service, document, cancel.is_set, replace_reviews=args.replace_reviews)
         written = False if args.dry_run else exchange.commit(service, plan, cancel.is_set)
     except exchange.Cancelled:
         emit(args, 'corrections import', 'cancelled', None, [], '')
@@ -225,7 +242,8 @@ def _import(args, cancel) -> int:
               'corrections': plan.corrections.as_dict(),
               'review': None if plan.matches is None else {'matches': plan.matches.as_dict(),
                                                            'findings': plan.findings.as_dict()},
-              'changes': plan.changes, 'revision': {'before': plan.revision_before, 'after': after}}
+              'changes': plan.changes, 'review_changes': plan.review_changes,
+              'revision': {'before': plan.revision_before, 'after': after}}
     emit(args, 'corrections import', 'complete', result,
          [*plan.warnings, *_lost_notes(noted, plan.candidate, planned=bool(args.dry_run))],
          _import_text(plan, bool(args.dry_run), written, after))

@@ -30,7 +30,9 @@ from pydantic import ValidationError
 
 from ... import backend as backend_module
 from ...backend import BackendConfig
+from ...backend_bundle import BundleCancelled
 from ...jobs import ProcessResult, run_process
+from ...runtime_discovery import EXTRACT_AGAIN, require_bundle_ok
 from .. import keys
 from ..contracts import ExtractRequest, IrKeyInputs, strip_unsafe
 from ..limits import DEFAULT_LIMITS, Budget, BudgetExhausted, UnifiedError, UnifiedLimits
@@ -364,6 +366,20 @@ def _require_backend(cfg: BackendConfig) -> None:
         raise _error('PT-UNIFIED-UNSUPPORTED', 'Ghidra extraction needs the configured Python and Ghidra', 'no-backend')
 
 
+def _require_sound_bundle(cfg: BackendConfig, budget: Budget) -> None:
+    """`extract_side` and `self_check` have no caller that checks a bundled runtime; the pipeline does it before it
+    calls `decompile_side`."""
+    try:
+        require_bundle_ok(cfg, budget.cancel)
+    except BundleCancelled:
+        raise _error('PT-UNIFIED-CANCEL', 'Cancelled', 'cancelled') from None
+    except ValueError as exc:
+        failure = _error('PT-UNIFIED-UNSUPPORTED', 'The bundled Python and Ghidra were not started; '
+                         f'{EXTRACT_AGAIN}', str(exc).partition(':')[0].lower())
+        failure.diagnostics = str(exc)
+        raise failure from None
+
+
 def _spawn(cfg: BackendConfig, work: Path, request: ExtractRequest, limits: UnifiedLimits, timeout: float,
            budget: Budget, emit: Callable[[ExtractProgress], None] | None,
            runner: Callable[..., ProcessResult]) -> ProcessResult:
@@ -378,8 +394,7 @@ def _spawn(cfg: BackendConfig, work: Path, request: ExtractRequest, limits: Unif
     request_path = work / 'request.json'
     request_path.write_text(request.model_dump_json(), encoding='utf-8', newline='\n')
     env = backend_module._environment(cfg, work / 'ghidra-settings')
-    # Not resolved: a venv interpreter is a symlink/launcher whose location selects its site-packages.
-    argv = [os.path.abspath(cfg.python_executable), '-B', '-X', 'utf8', str(script), '--request', str(request_path)]
+    argv = [backend_module.interpreter(cfg), '-B', '-X', 'utf8', str(script), '--request', str(request_path)]
     guard = OutputGuard(work / 'out', emit, limits.l05_output_bytes, limits.l37_progress_bytes,
                         limits.l36_retained_gzf_bytes)
     result = runner(argv, cwd=work, env=env, cancel=budget.cancel or threading.Event(), timeout_seconds=timeout,
@@ -431,6 +446,7 @@ def extract_side(job: ExtractJob, budget: Budget | None = None, emit: Callable[[
     if job.mode == 'gzf' and (job.gzf_path is None or job.gzf_sha256 is None):
         raise _error('PT-UNIFIED-INPUT', 'gzf mode needs the retained GZF and its SHA-256', 'request-invalid')
     timeout = _timeout_seconds(job, budget)
+    _require_sound_bundle(job.backend, budget)
     work = private_dir()
     try:
         result = _spawn(job.backend, work, _build_request(job, work), job.limits, timeout, budget, emit, runner)
@@ -453,6 +469,7 @@ def self_check(cfg: BackendConfig, budget: Budget | None = None, *,
     budget = budget or Budget()
     if not cfg.python_executable or not cfg.ghidra_dir or backend_module._config_errors(cfg):
         raise _error('PT-UNIFIED-UNSUPPORTED', 'Ghidra extraction needs the configured Python and Ghidra', 'no-backend')
+    _require_sound_bundle(cfg, budget)
     work = private_dir()
     try:
         (work / 'script').mkdir()
@@ -460,7 +477,7 @@ def self_check(cfg: BackendConfig, budget: Budget | None = None, *,
         script.write_bytes(script_bytes())
         (work / 'ghidra-settings').mkdir()
         env = backend_module._environment(cfg, work / 'ghidra-settings')
-        argv = [os.path.abspath(cfg.python_executable), '-B', '-X', 'utf8', str(script), '--self-check']
+        argv = [backend_module.interpreter(cfg), '-B', '-X', 'utf8', str(script), '--self-check']
         result = runner(argv, cwd=work, env=env, cancel=budget.cancel or threading.Event(), timeout_seconds=120.0,
                         separate_streams=True, log_limit=STDOUT_LIMIT, stderr_limit=STDERR_LIMIT)
         for line in result.log_tail.splitlines():

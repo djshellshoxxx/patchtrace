@@ -196,7 +196,7 @@ class _Functions:
     def __init__(self, rows):
         self.rows = rows
         self.rva_to_fid = {row['rva']: fid for fid, row in enumerate(rows)}
-        self.import_key = [None] * len(rows)
+        self.import_key = self.eh = [None] * len(rows)
         self.n = len(rows)
 
     def get(self, column, fid):
@@ -204,17 +204,19 @@ class _Functions:
 
 
 class StubReader:
-    """The part of `IrReader` `TargetMap` reads without strings: `functions.rva_to_fid`, `functions.get(h1|h0|kind|
-    thunk_target)`, `functions.import_key`, `refs(fid)`."""
+    """The part of `IrReader` `TargetMap` reads, for functions of which only the references are known: without
+    strings, instructions, calls and exception data."""
 
     def __init__(self, rows):
         self.functions = _Functions(rows)
 
     def refs(self, fid):
-        return self.functions.rows[fid]['refs']
+        return list(self.functions.rows[fid]['refs'])
 
     def strings(self, fid):
         return []
+
+    instructions = calls = blocks = strings
 
 
 OLD_DATA = (0x3000, 0x3040, 0x3080, 0x30c0)

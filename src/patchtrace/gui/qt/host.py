@@ -118,6 +118,7 @@ class MainWindowPort:
 
     def review_match(self, match_id: str, status: str) -> None:
         self.service.review_match(match_id, status)
+        self._host.match_reviewed()
 
     # ---- NavigationPort --------------------------------------------------------------------------
 
@@ -245,6 +246,7 @@ class PanelHost(QObject):
         self._toggles: set[QAction] = set()
         self._selected: str | None = None
         self._busy = False
+        self._reviews_watched = False
         self._debounce = QTimer(self)
         self._debounce.setSingleShot(True)
         self._debounce.setInterval(SELECTION_DEBOUNCE_MS)
@@ -344,6 +346,7 @@ class PanelHost(QObject):
         """End of `MainWindow.__init__`: menus, toolbar and workspace exist, so the layout can be restored."""
         window = self.window
         layout.name_window_parts(window)
+        layout.describe_toolbar_buttons(window)
         self._wrap_central()
         self.view_menu, self._toggles = install_view_menu(window, self)
         self.theme_controller = ThemeController(window, window.settings, parent=self)
@@ -384,7 +387,16 @@ class PanelHost(QObject):
             column.addWidget(central, 1)
         self.window.setCentralWidget(wrapper)
 
+    def _watch_reviews(self) -> None:
+        """Once, when the window has its review box, which is after it built this host. The window connected its own
+        slot then, so the review is saved when this one runs."""
+        review = getattr(self.window, 'match_review', None)
+        if review is not None and not self._reviews_watched:
+            self._reviews_watched = True
+            review.currentTextChanged.connect(self.match_reviewed)
+
     def project_changed(self) -> None:
+        self._watch_reviews()
         key = self.port.key()
         self.strip.project_changed()
         for panel in self.panels.values():
@@ -400,6 +412,19 @@ class PanelHost(QObject):
             self._selected = getattr(current(), 'id', None)
             self._debounce.stop()
             self._flush_selection()
+
+    def match_reviewed(self, *_: object) -> None:
+        """After a match review, which leaves the project key as it is: tell the panels that show something which
+        depends on one, those with a `match_reviewed` hook. A hook looks itself for what differs. A hidden panel
+        catches up when it is shown, except one whose hook reads nothing (`reviews_without_reading`): it keeps its
+        results that way."""
+        for panel in self.panels.values():
+            if getattr(panel.controller, 'match_reviewed', None) is None:
+                continue
+            if panel.active or getattr(panel.controller, 'reviews_without_reading', False):
+                self._call(panel, 'match_reviewed')
+            else:
+                panel.dirty = True
 
     def selection_changed(self, match: object) -> None:
         """`match` is the selected match (or None); delivery is debounced because arrow-key scrolling selects fast."""
