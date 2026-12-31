@@ -256,6 +256,15 @@ def test_import_slots_for_two_dlls_ordinals_and_the_unreadable(tmp_path):
         assert plain.import_slots() == {}
 
 
+@pytest.mark.parametrize('plus', [True, False])
+def test_a_name_that_is_spelled_like_an_ordinal_has_no_slot(tmp_path, plus):
+    tables, reader, _ = pe_image(tmp_path, imports={'A.dll': [5, '#5', '#x', 6]}, pe32plus=plus)
+    with reader:
+        slots, entry = tables.import_slots(), 8 if plus else 4
+    first = min(slots)
+    assert slots == {first: ('A.dll', '#5'), first + 2 * entry: ('A.dll', '#x'), first + 3 * entry: ('A.dll', '#6')}
+
+
 def test_import_slots_of_a_32_bit_image_are_four_bytes_apart(tmp_path):
     tables, reader, _ = pe_image(tmp_path, imports={'A.dll': ['One', 'Two', 'Three']}, pe32plus=False)
     with reader:

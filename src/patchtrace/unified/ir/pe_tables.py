@@ -666,11 +666,11 @@ class _Handlers:
     def _handler_import(self, rva: int) -> str | None:
         """The import to which the code at `rva` does nothing but jump: `i` and the digest of `<dll>!<name>`. The
         analysis makes no function of a stub that only unwind records name, so nothing else could say that two
-        of them are the same."""
+        of them are the same. A jump in a section without code is none: it cannot run."""
         if rva not in self._imported:
             at, name = rva, None
             for _ in range(MAX_STUB_JUMPS):
-                jump = _STUB_JUMP.match(self._rva_reader.read_prefix(at, 7))
+                jump = _STUB_JUMP.match(self._rva_reader.read_prefix(at, 7)) if self._tables.may_run(at) else None
                 if jump is None:
                     break
                 at += jump.end() + struct.unpack('<i', jump[1] or jump[2])[0]
@@ -868,12 +868,13 @@ def _read_relocations(rva_reader: _Rva, directory, size_of_image: int, tables: P
 
 
 def _import_slots(reader: VerifiedArtifactReader, overview) -> dict[int, str]:
-    """RVA of an import slot -> `<dll lower case>!<name>`; empty when the import table cannot be read in full."""
+    """RVA of an import slot -> `<dll lower case>!<name>`; empty when the import table cannot be read in full.
+    A DLL with `!` in its name has no slots here: `y` of `a.dll!x` would be `x!y` of `a.dll`."""
     try:
         slots = pe_image.PeTables(reader, overview).import_slots()
     except pe_image.PeTableError:
         return {}
-    return {rva: f'{dll.lower()}!{name}' for rva, (dll, name) in slots.items()}
+    return {rva: f'{dll.lower()}!{name}' for rva, (dll, name) in slots.items() if '!' not in dll}
 
 
 def read_pe_tables(reader: VerifiedArtifactReader) -> PeTables:

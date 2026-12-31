@@ -11,7 +11,7 @@ import json
 import struct
 
 import pytest
-from test_unified_uncovered_code import CODES, HANDLER, IAT, TEXT, Side, compare, scope_unwind
+from test_unified_uncovered_code import CODES, DATA_RVA, HANDLER, IAT, TEXT, Side, compare, scope_unwind
 from unified_facts_builder import function
 
 from patchtrace.unified.facts.datamap import TargetMap
@@ -34,10 +34,14 @@ def jump(target: int, at: int = HANDLER) -> bytes:
     return b'\xe9' + struct.pack('<i', target - at - 5)
 
 
-def side(tmp_path, label: str, stub: bytes, *, begin: int = TEXT, imports=HANDLERS) -> Side:
+def side(tmp_path, label: str, stub: bytes, *, begin: int = TEXT, imports=HANDLERS, handler: int = HANDLER,
+         data: bytes = b'') -> Side:
     callee = function(TEXT + 0x200, [('mov_ri', 'EAX', 7), ('add_rr64', 'RAX', 'RCX'), ('xor_rr', 'ECX', 'ECX'), ('inc', 'EAX'),
                                      ('inc', 'ECX'), ('add_ri', 'EAX', 3), ('ret',)], name='callee', sym={})
-    return Side(tmp_path, label, BODY, b'', begin=begin, unwind=scope_unwind(begin, [(0x0a, 0x0f, 1, 0x11)], CODES),
+    unwind = scope_unwind(begin, [(0x0a, 0x0f, 1, 0x11)], CODES)
+    assert unwind.count(struct.pack('<I', HANDLER)) == 1
+    unwind = unwind.replace(struct.pack('<I', HANDLER), struct.pack('<I', handler))
+    return Side(tmp_path, label, BODY, b'', begin=begin, unwind=unwind, data=data,
                 imports=imports, others=(callee,), stub=stub, stamp=1 if label == 'old' else 2)
 
 
@@ -73,6 +77,36 @@ def test_a_handler_that_leads_to_no_import_is_not_named(tmp_path, stub):
     assert 'handler_import' not in old.eh
     r = compare(tmp_path, old, new)
     assert r.facts.eh == 'unavailable' and r.facts.proof is None and 'eh-handler' in r.facts.limits_hit
+
+
+@pytest.mark.parametrize('direct', [True, False])
+def test_a_jump_in_a_section_without_code_is_no_handler(tmp_path, direct):
+    """Nothing can run there, so the bytes of the jump say nothing about what the handler does."""
+    there = DATA_RVA
+    old = side(tmp_path, 'old', through(IAT))
+    new = side(tmp_path, 'new', through(IAT) if direct else jump(there), handler=there if direct else HANDLER,
+               data=through(IAT, at=there))
+    assert not new.tables.may_run(there) and 'handler_import' in old.eh and 'handler_import' not in new.eh
+    r = compare(tmp_path, old, new)
+    assert r.facts.eh == 'unavailable' and r.facts.proof is None and 'eh-handler' in r.facts.limits_hit
+
+
+@pytest.mark.parametrize(('older', 'newer'), [
+    ({'a.dll': ['x']}, {'b.dll': ['x']}),                                       # one name in two DLLs
+    ({'a.dll': [5]}, {'a.dll': [6]}),
+    ({'a.dll!x': ['y']}, {'a.dll': ['x!y']}),                                   # both would be a.dll!x!y
+    ({'a.dll': [5]}, {'a.dll': ['#5']}),                                        # both would be a.dll!#5
+])
+def test_two_imports_are_never_one_handler(tmp_path, older, newer):
+    old, new = side(tmp_path, 'old', through(IAT), imports=older), side(tmp_path, 'new', through(IAT), imports=newer)
+    assert old.tables.import_slots() != new.tables.import_slots()
+    r = compare(tmp_path, old, new)
+    assert r.facts.eh != 'equal' and r.facts.proof is None
+
+
+def test_one_ordinal_of_one_dll_is_the_same_handler(tmp_path):
+    old, new = (side(tmp_path, label, through(IAT), imports={dll: [5]}) for label, dll in (('old', 'A.dll'), ('new', 'a.DLL')))
+    assert compare(tmp_path, old, new).facts.eh == 'equal'
 
 
 def test_only_one_side_names_the_import(tmp_path):
