@@ -15,7 +15,7 @@ never run.
   passed. Seven tests failed on Windows and one of them on Linux too, all through the tests: the stand-in for a backend start
   replaced `Popen`, which Windows does not use, so a placeholder `python.exe` was handed to the system; a helper was imported
   from the wrong `conftest.py`; and a link of the kind for folders was made to `java.exe`. No program code changed for this.
-- **Second hosted run** (`ee2ae2ca`): one of 39,000 Windows tests failed, again through the test: the file reader of
+- **Second hosted run** (`ee2ae2ca`): one of about 37,600 Windows tests failed, again through the test: the file reader of
   `tests/test_unified_switch_cost.py` copied the rest of the data for each of 25,379 short reads (6.3 s of a 4 s limit).
 - **Time of the hosted suite:** pytest used one of the four cores of a runner. Slowest jobs of `ee2ae2ca`: `qa` Windows 59
   minutes, `qa-windows-suite` 54 and 49, `qt-gate` 47. `tools/suite_gate.py` now runs three processes per job, dealt by
