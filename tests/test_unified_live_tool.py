@@ -324,7 +324,7 @@ def test_workflow_is_read_only_pinned_to_known_actions_and_free_of_event_data():
 def test_workflow_analyses_the_same_dll_bytes_on_both_operating_systems():
     text = WORKFLOW.read_text(encoding='utf-8')
     assert 'needs: windows' in text and 'live-unified-windows' in text
-    assert text.count('--other-results') == 2 and 'windows/fx/' in text
+    assert text.count('--other-results') == 3 and 'windows/fx/' in text
     sources = re.findall(r'tests\\fixtures\\(?:unified\\)?(\w+)\.c', text)
     assert sorted(sources) == ['new', 'old', 'probe_new', 'probe_old']
     for source in ('tests/fixtures/old.c', 'tests/fixtures/new.c', 'tests/fixtures/unified/probe_old.c',

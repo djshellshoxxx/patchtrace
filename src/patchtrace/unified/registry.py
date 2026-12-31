@@ -189,6 +189,8 @@ PASSES: tuple[PassSpec, ...] = (
 # everything below them passes the same comparison, their strings included, also when they are equal to the
 # last byte; a string that changed in a cleanup, or two destructors that traded places behind one, was proved
 # `unchanged`.
+# Still eh-eq 3 (2026-12-31, before any release had it): two handlers that only jump to one import are the same, also
+# when the analysis made no function of the jumps.
 # datamap 6 (2026-12-30): a reference into the function itself is compared by the .pdata part and the place in it, not by
 # the distance from the entry, which changes with what lies between the parts; and a function extends over its .pdata
 # range, not only over its analysed body. Two look-alikes with an address that has no reference, or with a

@@ -1,3 +1,16 @@
+## December 31 — the unified engine checked on the output of Microsoft's compiler (after #397)
+
+- [x] A checker that compares the jump tables, exception tables and proofs of the unified engine with the compiler's own
+  listing, for seven forms of `cl.exe` options, in two jobs of `live-unified.yml` (`08-evaluation.md` s7).
+- [x] An exception handler that only jumps to an import has the name of the import (ingest revision 11).
+- [ ] Read the first hosted run: M1 and M7 first, then the floor of M4 (a quarter) against real numbers.
+- [ ] Record a real pair of `cl.exe` from the log as a fixture (`tools/live_msvc_check.py --unpack`). Decide first about the
+  start-up code of the C runtime in it.
+- [ ] A jump table without a comparison in front of the jump (`__assume(0)`) is not read in clang builds. Look at `cl.exe`
+  first.
+- [ ] Filter functions without unwind data are no function of the analysis (`eh-filter`); decide whether their code is to be
+  compared.
+
 ## December 31 — exception tables, jump tables, calls, the disassembly pane, search and untrusted text (#397)
 
 - [x] Microsoft C++ exception tables and scope records are compared, with the cleanups that they name (`03-extraction.md`
@@ -56,7 +69,8 @@
   run on 2026-12-28 and 2026-12-30 (`known-answer-corpus.md` s13).
 - [x] MSVC C++ handler data (`__CxxFrameHandler3`/`4`) are compared, with the cleanups and destructors that they name
   (`05-fusion-and-noise.md` s2.5).
-- [ ] Record a real Ghidra extraction of a `__try`/`__except` binary and of an MSVC jump table; the checks above use a stand-in.
+- [ ] Record a real Ghidra extraction of a `__try`/`__except` binary and of an MSVC jump table; the checks above use a
+  stand-in. (The entry of the compiler check above does this with the first hosted run.)
 - [ ] Reads and writes of the window that are not a save can still fail with a locked project after 5 s while a very large
   history row is deleted on a very slow disk; measure this on Windows.
 - [x] Open panels no longer hold the window for seconds after an edit, the Calls panel keeps its function, and Export Write and

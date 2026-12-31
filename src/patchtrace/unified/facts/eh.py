@@ -216,6 +216,14 @@ def _unread(document: dict) -> bool:
         or document.get('scopes') is None and not document.keys() & {'lsda', 'cxx', 'word'})
 
 
+def _handler_import(document: dict) -> str | None:
+    """The import to which the handler only jumps, when ingest found one."""
+    name = document.get('handler_import')
+    if 'handler_import' in document and not (isinstance(name, str) and name):
+        raise corrupt()
+    return name
+
+
 def _type_state(a: str, b: str, identical: bool) -> str | None:
     if '?' in a[:1] + b[:1]:
         return None if identical and a == b else TYPE               # an address, or nothing known
@@ -344,7 +352,10 @@ def _record_states(old: Side, new: Side, doc_old: dict, doc_new: dict, targets: 
         yield 'differs'
         return
     yield _exception_table_state(doc_old, doc_new, targets.identical)
-    if handler_old is not None:
+    imports = [_handler_import(document) for document in (doc_old, doc_new)]
+    if None not in imports:
+        yield None if imports[0] == imports[1] else 'differs'
+    elif handler_old is not None:
         yield _judged(_same_code(targets), handler_old, handler_new, voter, HANDLER)
     if scopes_old is not None:
         yield from _scope_states(old, new, scopes_old, scopes_new, _same_code(targets), voter)

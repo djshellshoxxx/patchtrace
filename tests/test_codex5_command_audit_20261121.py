@@ -215,7 +215,7 @@ def test_actual_workflow_scan_matches_reviewed_source_census() -> None:
         "live-capa.yml": (5, 1, 1), "live-intel-tools.yml": (10, 2, 2),
         "live-kbc.yml": (3, 1, 1), "live-kev.yml": (3, 1, 1),
         "live-nvd.yml": (3, 1, 1), "live-rizin.yml": (7, 1, 1),
-        "live-unified.yml": (9, 2, 2), "nightly-fuzz.yml": (5, 2, 2),
+        "live-unified.yml": (16, 4, 4), "nightly-fuzz.yml": (5, 2, 2),
         "optional-deps.yml": (2, 1, 1), "pages.yml": (3, 1, 0),
         "pilot-eval.yml": (5, 2, 1), "qa-windows.yml": (43, 6, 6),
         "rzdiff-producer.yml": (5, 1, 1),
