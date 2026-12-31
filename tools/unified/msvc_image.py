@@ -33,15 +33,17 @@ class Image:
 
     def find(self, table: Table) -> int | None:
         """Where the entries of a table of the listing lie. cl stores RVAs, and its listing says where the table is, or
-        nothing when it stands in another segment. clang stores distances from the table and never says where."""
+        nothing when it stands in another segment: there it follows a table of bytes at once, at any address. clang
+        stores distances from the table and never says where, but it aligns them."""
         wanted = struct.pack(f'<{len(table.places)}I', *table.places)
         if table.at is not None and self.read(table.at, len(wanted)) == wanted:
             return table.at
         for start, data in self._data(code=False):
+            if (at := data.find(wanted)) >= 0:
+                return start + at
             for at in range(0, len(data) - len(wanted) + 1, 4):
-                here = data[at:at + len(wanted)]
-                if here == wanted or all(place == start + at + step for place, (step,) in
-                                         zip(table.places, _RELATIVE.iter_unpack(here), strict=True)):
+                if all(place == start + at + step for place, (step,) in
+                       zip(table.places, _RELATIVE.iter_unpack(data[at:at + len(wanted)]), strict=True)):
                     return start + at
         return None
 

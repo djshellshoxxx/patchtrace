@@ -49,6 +49,8 @@ def test_where_a_table_lies():
     for given, form in ((behind, 'tables-in-code'), (apart, 'tables-in-data'), (clang, 'tables-in-data')):
         found = {each: msvc_image.form_of(each, given, [table], ())[0] for each in ('tables-in-code', 'tables-in-data')}
         assert found == {'tables-in-code': False, 'tables-in-data': False, form: True}
+    # cl puts the table right behind the bytes that select its entries, at any address (/jumptablerdata)
+    assert image((DATA + 0x22, words(*PLACES))).find(table._replace(at=None)) == DATA + 0x22
     # one other entry is another table
     assert image((DATA + 0x20, words(*PLACES[:3], 0x1030))).find(table) is None
 
