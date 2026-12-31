@@ -70,12 +70,12 @@ def with_hole(record: dict, hole: bytes) -> tuple[dict, bytes]:
 class Side:
     """One image: `body` are the instructions flow reaches, `rest` the bytes behind them inside the .pdata
     range. The NOPs of the body stand for `hole`, if any. `entries` are those of `others` that have a `.pdata`
-    entry of their own: (place in `others`, unwind data)."""
+    entry of their own: (place in `others`, unwind data, and the `rest` of it, if any)."""
 
     def __init__(self, tmp_path, label: str, body: list, rest: bytes, *, scopes=None, end: int | None = None,
                  begin: int = TEXT, pad: bytes = b'', stamp: int = 1, imports: dict | None = None,
                  others: tuple = (), data: bytes = b'', virtual: int = 0, unwind: bytes = b'',
-                 hole: bytes = b'', entries: tuple[tuple[int, bytes], ...] = ()):
+                 hole: bytes = b'', entries: tuple[tuple, ...] = ()):
         code_size = len(function(begin, body, sym={'slot': SLOT, 'table': 0})['raw']) // 2
         record = function(begin, body, name='parse', sym={'slot': SLOT, 'table': begin + code_size})
         handler = function(HANDLER, [('jmp_iat', SLOT + 8, SEH_HANDLER)], name='__C_specific_handler', kind='thunk',
@@ -86,13 +86,14 @@ class Side:
         self.size, self.begin = len(code), begin
         end = begin + len(code) + len(rest) if end is None else end
         text = b'\xcc' * (begin - TEXT) + code + rest + pad
-        for other in others:                                # further functions, ascending
-            text = text.ljust(other['rva'] - TEXT, b'\xcc') + bytes.fromhex(other['raw'])
+        rests = {place: b''.join(more) for place, _info, *more in entries}
+        for place, other in enumerate(others):              # further functions, ascending
+            text = text.ljust(other['rva'] - TEXT, b'\xcc') + bytes.fromhex(other['raw']) + rests.get(place, b'')
         unwind = unwind or (scope_unwind(begin, scopes, CODES) if scopes is not None
                             else bytes([1, 4, 1, 0]) + b'\x04\x42\0\0')
         pdata = struct.pack('<III', begin, end, XDATA)
-        for place, info in entries:
-            first, size = others[place]['rva'], len(others[place]['raw']) // 2
+        for place, info, *_more in entries:
+            first, size = others[place]['rva'], len(others[place]['raw']) // 2 + len(rests[place])
             pdata += struct.pack('<III', first, first + size, XDATA + len(unwind))
             unwind += info
         path = tmp_path / f'{label}.dll'

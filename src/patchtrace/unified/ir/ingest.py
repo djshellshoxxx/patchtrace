@@ -238,12 +238,12 @@ def _jump_tables(record: FnRec) -> tuple[frozenset[int], frozenset[int]]:
                      for _, text in op.refs if text.startswith('rva:')), targets
 
 
-def _with_uncovered(eh: str | None, rest, has_table: bool) -> str:
+def _with_uncovered(eh: str | None, rest) -> str:
     """The `eh` document of the function plus what its .pdata range holds beyond the body (03 s12.6)."""
     document = {**json.loads(eh or '{"v":1}'), 'uncovered': [rest.size, rest.digest]}
     if rest.raw is not None:
         document['uncovered_raw'] = rest.raw
-    for name in ('imports', 'at', 'calls', *(('spans',) if has_table else ())):
+    for name in ('imports', 'at', 'calls', 'spans'):
         if (value := getattr(rest, name)) is not None:
             document[f'uncovered_{name}'] = value
     return json.dumps(document, sort_keys=True, separators=(',', ':'))
@@ -289,8 +289,7 @@ def _process(record: FnRec, fid: int, pe: PeView, limits: UnifiedLimits, tables:
     extent, eh = pe.extent(record.rva, record.ranges), pe.eh_for(record.rva)
     if rest is not None:
         extent, flags = 2, flags | schema.FN_FLAGS['uncovered-code']
-        labels = bool(tables.labels) and tables.labels[-1][0] == fid
-        eh = _with_uncovered(eh, rest, bool(targets) or labels)
+        eh = _with_uncovered(eh, rest)
     if extent == 1:
         flags |= schema.FN_FLAGS['pdata-confirmed']
         tables.counts['pdata_confirmed'] += 1

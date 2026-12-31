@@ -297,10 +297,11 @@ def test_another_place_in_uncovered_code_is_not_the_same_case(tmp_path, places, 
     assert 'switch-not-compared' in r.facts.limits_hit
 
 
-def test_the_place_of_uncovered_code_is_kept_for_a_switch_only(tmp_path):
-    old = missed(tmp_path, 'old', (0, 6))
+def test_the_place_of_uncovered_code_is_kept(tmp_path):
+    """Without a `switch`, too: the labels of another part of the function can lead there."""
+    old, plain = missed(tmp_path, 'old', (0, 6)), Side(tmp_path, 'plain', [('ret',)], EXTRA)
     assert old.eh['uncovered_spans'] == [[old.size, old.size + 12]]
-    assert 'uncovered_spans' not in Side(tmp_path, 'plain', [('ret',)], EXTRA).eh
+    assert plain.eh['uncovered_spans'] == [[plain.size, plain.size + len(EXTRA)]]
 
 
 @pytest.mark.parametrize('value', ['5', '[5]', '[[1]]', '[[1,true]]', '[["1",2]]', '{}'])

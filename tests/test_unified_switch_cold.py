@@ -45,13 +45,14 @@ def load_label(table: int) -> list:
 
 
 def side(tmp_path, stamp: int, body: list, others: list, data: bytes, end: int | None = None) -> Side:
-    """`others`: (rva, code, unwind data or None) for the functions behind the one at `TEXT`, which ends at `end`."""
+    """`others`: (rva, code, unwind data or None) for the functions behind the one at `TEXT`, which ends at `end`. The
+    bytes behind the unwind data, if any, are code of the function that is not in its body."""
     others = sorted([*((reader['rva'], reader, None) for reader in READERS), *(
-        (rva, function(rva, code, name=f'at_{rva:x}', sym={}), info) for rva, code, info in others
+        (rva, function(rva, code, name=f'at_{rva:x}', sym={}), *info) for rva, code, *info in others
     )], key=lambda item: item[0])  # fmt: skip
-    entries = tuple((place, info) for place, (*_code, info) in enumerate(others) if info)
+    entries = tuple((place, *info) for place, (_rva, _code, *info) in enumerate(others) if info[0])
     return Side(
-        tmp_path, f'side{stamp}', body, b'', stamp=stamp, others=tuple(code for _rva, code, _info in others),
+        tmp_path, f'side{stamp}', body, b'', stamp=stamp, others=tuple(code for _rva, code, *_info in others),
         entries=entries, data=data, end=end,
     )  # fmt: skip
 
@@ -91,6 +92,24 @@ def test_labels_that_all_stand_in_the_cold_part_are_compared(tmp_path, way):
     for rva in (TEXT, COLD):  # the part that names the array and the one whose jump reads it
         assert row(tmp_path, old, new, rva) == NOT_COMPARED
         assert row(tmp_path, old, same, rva) == PROVED
+
+
+def test_labels_in_code_of_the_cold_part_that_is_in_no_body_are_compared(tmp_path):
+    """Ghidra did not find where the jump leads, so the blocks of the labels are missing from the body of `f.cold`,
+    too. Its bytes are equal in both builds, and so are the places in it."""
+    body = [*load_label(DATA_RVA), ('tail_call', COLD), *TAIL]
+    jump = COLD_JUMP[:2]
+    # `mov eax,3; ret; mov eax,5; ret; inc eax; ret`: the blocks of `COLD_BLOCKS`
+    rest = bytes.fromhex('b803000000c3' 'b805000000c3' 'ffc0c3')
+    first = COLD + len(function(COLD, jump, sym={})['raw']) // 2
+    there = {'cold0': first, 'cold1': first + 6, 'cold2': first + 12}
+    old, same, new = (
+        side(tmp_path, stamp, body, [(COLD, jump, PART, rest)], array(there, names))
+        for stamp, names in enumerate((COLD_LABELS, COLD_LABELS, exchanged(COLD_LABELS, 1, 2)))
+    )
+    same_code = (*(f'uncovered-{which}-{len(rest)}' for which in ('older', 'newer')), 'uncovered-equal')
+    assert row(tmp_path, old, new, COLD) == ('review', None, (), (*same_code, 'switch-not-compared'))
+    assert row(tmp_path, old, same, COLD) == (*PROVED[:3], same_code)
 
 
 def test_labels_of_the_hot_part_that_the_cold_one_loads_are_compared(tmp_path):
