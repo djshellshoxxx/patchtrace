@@ -77,10 +77,10 @@ class Told:
     def stands_for(self, t, u):
         return [(t, u)]
 
-    def names_tell_apart(self, _t, _u, _voter):
+    def names_tell_apart(self, _t, _u, _voter=None):
         return False
 
-    unpaired_look_alikes = has_row = names_tell_apart
+    unpaired_look_alikes = has_row = refer_to_the_same = names_tell_apart
 
 
 @pytest.mark.parametrize('mapped,undecided,only', [

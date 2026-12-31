@@ -338,6 +338,7 @@ class TargetMap:
         self._bodies: dict[str, dict[int, list[int]]] = {}
         self._named_by: dict[tuple[str, int | None], dict[frozenset, list[int]]] = {}
         self._referred: dict[tuple[str, int], frozenset] = {}
+        self._between: dict[frozenset[Voter], Set[Voter]] = {}     # some of these pairs -> all their callers
         self._told: dict[int, _Told] = {}
         self._derived = {} if identical else self._look_alikes(call_pairs or {})
         self._resting = {pair: anchor for pair, anchor in self._derived.items() if anchor is not None}
@@ -806,6 +807,14 @@ class TargetMap:
             return False
         return self._more_went({kept or came}, {(t, u)}, voter) >= 0
 
+    def refer_to_the_same(self, t: int, u: int) -> bool:
+        """Two look-alikes, each identified, and by the same: the wrapper that is still called, whatever the
+        rows say. Those that differ in their data alone refer to the same as others and are not identified."""
+        if not self._same_h1(t, u):
+            return False
+        fid = self._function('older', t)
+        return self._told_by_names(self.older.functions.get('h1', fid)).pairs.get(self._refers_to('older', fid)) == (t, u)
+
     def _remember_call(self, t: int, u: int, caller: Voter) -> None:
         if caller not in self._derived:
             for pair in self.stands_for(t, u):
@@ -815,9 +824,17 @@ class TargetMap:
     def _more_went(self, pairs: Set[Voter], others: Set[Voter], voter: Voter | None) -> int:
         """How many more callers went between the functions of one of `pairs` than of `others`, without
         `voter`."""
-        agree, against = (set().union(*(self._went.get(pair, ()) for pair in ways))
-                          for ways in (pairs, others))
-        return len(agree - {voter}) - len(against - {voter})
+        agree, against = self._callers_between(pairs), self._callers_between(others)
+        return len(agree) - (voter in agree) - len(against) + (voter in against)
+
+    def _callers_between(self, pairs: Set[Voter]) -> Set[Voter]:
+        """The callers that went between the functions of one of `pairs`; built once, however many of them ask."""
+        key = frozenset(pairs)
+        if key not in self._between:
+            ways = [self._went[pair] for pair in sorted(key) if pair in self._went]
+            self.budget.tick(1 + sum(map(len, ways)))
+            self._between[key] = set().union(*ways)
+        return self._between[key]
 
     def _refers_to(self, side: str, fid: int) -> frozenset:
         """What tells a function from its look-alikes, by operand: the imports and the strings that it names
