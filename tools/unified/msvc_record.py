@@ -14,7 +14,7 @@ import json
 import re
 import zlib
 from array import array
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 
 from patchtrace.artifact_bytes import VerifiedArtifactReader
@@ -39,6 +39,14 @@ def wrap(name: str, packed: bytes) -> str:
 def pack(name: str, files: Mapping[str, str]) -> str:
     document = json.dumps(dict(sorted(files.items())), separators=(',', ':')).encode('ascii')
     return wrap(name, gzip.compress(document, 9, mtime=0))
+
+
+def paths_in(text: str, private: Iterable[str]) -> list[str]:
+    """The given paths that stand in a text, in any case and with either slash, also doubled as in JSON."""
+    def plain(value: str) -> str:
+        return re.sub(r'[\\/]+', '/', value).casefold()
+    held = plain(text)
+    return [path for path in private if len(plain(path)) > 3 and plain(path) in held]
 
 
 def unpack(log: str) -> tuple[str, dict[str, str]]:

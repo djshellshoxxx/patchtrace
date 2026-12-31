@@ -40,6 +40,20 @@ def test_a_block_in_the_log_of_a_job():
     assert record.unpack('\n'.join(f'windows\tcheck\t{line}' for line in log.splitlines())) == ('pair', FILES)
 
 
+@pytest.mark.parametrize('held, found', [
+    (r'{"path":"C:\\Users\\runner\\work\\x.gpr"}', True), ('at c:/users/RUNNER/work/x', True),
+    (r'C:\Users\runner\work', True), (r'C:\Users\other\work', False), ('users runner work', False), ('', False),
+])
+def test_a_path_is_found_in_each_way_to_write_it(held, found):
+    """Windows takes both slashes and any case, and JSON doubles a backslash."""
+    private = [r'C:\Users\runner\work']
+    assert record.paths_in(held, private) == (private if found else [])
+
+
+def test_a_root_is_no_private_path():
+    assert record.paths_in('a/b C:/x', ['/', 'C:\\']) == []
+
+
 def block(document: object) -> str:
     """One with any content. The digest in the head is right."""
     return record.wrap('pair', gzip.compress(json.dumps(document).encode(), mtime=0))

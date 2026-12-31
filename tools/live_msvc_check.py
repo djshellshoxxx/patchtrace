@@ -65,7 +65,9 @@ from tools.unified.msvc_listing import Stored, Tables  # noqa: E402
 SIDES = {'old': 'older', 'new': 'newer'}
 HEAP_MB = 3000
 SECONDS_PER_DLL = 90            # 5 to 10 here, and 30 for the first one; a JVM that hangs must not use up the job
-MAX_BLOCK = 150_000             # characters of the text that --record prints
+# Characters of the text that --record prints. The largest pair of clang has 75,000. With the C runtime that cl links in
+# it is some 130,000 by an estimate from a real DLL, and the code of cl itself is not in that number.
+MAX_BLOCK = 300_000
 MAX_EXAMPLE = 120               # lines of a listing that the parser did not understand
 
 # Runs in the external Python beside a copy of the product's extractor script, which starts the JVM once and reuses it.
@@ -351,10 +353,8 @@ def record(checks: Checks, pair: Mapping, old: Dll, new: Dll, private: Sequence[
                        sorted(dll.truth.tables.items())}}
     files[f'{name}.json'] = json.dumps(about, sort_keys=True, separators=(',', ':')) + '\n'
     block = msvc_record.pack(name, files)
-    held = ''.join(files.values()).replace('\\\\', '\\')
-    paths = [str(path) for path in private if str(path) in held]
-    if not checks.check(f'M6 {name}: the record has {len(block)} characters and no path of this machine',
-                        len(block) <= MAX_BLOCK and not paths, f'limit {MAX_BLOCK}; {len(paths)} paths'):
+    paths = msvc_record.paths_in(''.join(files.values()), map(str, private))
+    if not checks.check(f'M6 {name}: the record has no path of this machine', not paths, f'{len(paths)} paths'):
         return
     again = msvc_record.unpack(block)[1]
     digests = []
@@ -368,7 +368,16 @@ def record(checks: Checks, pair: Mapping, old: Dll, new: Dll, private: Sequence[
                               out_dir=out / 'ir').manifest.content_digest)
     if checks.check(f'M6 {name}: the record gives the same content without the DLLs',
                     digests == [dll.ir.manifest.content_digest for dll in (old, new)], str(digests)):
-        print(block, end='', flush=True)
+        print_block(checks, name, block)
+
+
+def print_block(checks: Checks, name: str, block: str) -> None:
+    """The record is there for whoever reads the log. One that is too long is no fault of the product: it fails nothing."""
+    if len(block) > MAX_BLOCK:
+        checks.info(f'M6 {name}: the record is left out', f'it has {len(block)} characters, more than {MAX_BLOCK}')
+        return
+    checks.info(f'M6 {name}: the record has {len(block)} characters')
+    print(block, end='', flush=True)
 
 
 # --- the run ----------------------------------------------------------------------------------------------------------

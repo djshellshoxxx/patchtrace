@@ -405,6 +405,20 @@ def test_the_results_of_two_systems(tmp_path):
         assert bool(checks.failures) != ok
 
 
+@pytest.mark.parametrize('size, printed', [(tool.MAX_BLOCK, True), (tool.MAX_BLOCK + 1, False)])
+def test_a_long_record_is_left_out_and_fails_nothing(size, printed, capsys):
+    failures, lines = checked(lambda checks: tool.print_block(checks, 'c-o2', 'x' * size))
+    assert not failures and (len(capsys.readouterr().out) == size) == printed
+    assert len(lines) == 1 and str(size) in lines[0] and ('left out' in lines[0]) != printed
+
+
+def test_missing_results_of_the_other_system_fail(tmp_path):
+    """They are missing when the check broke off on the other system. That is a FAIL line and no traceback."""
+    path = tmp_path / 'live-msvc-windows.json'
+    failures, _lines = checked(lambda checks: tool.check_other(checks, {'pairs': {}}, path))
+    assert len(failures) == 1 and path.name in failures[0]
+
+
 # --- the workflow -----------------------------------------------------------------------------------------------------
 
 def workflow() -> dict:
