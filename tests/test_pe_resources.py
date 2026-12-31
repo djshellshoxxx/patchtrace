@@ -31,12 +31,13 @@ from pe_rsrc_builder import (
     version_blob,
 )
 
-from patchtrace.artifact_bytes import ArtifactBytesError
+from patchtrace.artifact_bytes import VERIFY_BLOCK_BYTES, ArtifactBytesError, VerifiedArtifactReader
 from patchtrace.pe_overview import Limits
 from patchtrace.pe_overview._common import Cancelled, Ctx
 from patchtrace.pe_overview.resources import (
     DEFAULT_RESOURCE_LIMITS,
     ResourceLimits,
+    _Blocks,
     leaves_of_type,
     parse_resources,
     read_leaf,
@@ -309,6 +310,46 @@ def test_fan_at_the_entry_cap_is_read_in_time(tmp_path):
     assert elapsed <= BUDGET_S
 
 
+def counted(tmp_path, data):
+    """The walk and the number of times it went to the file."""
+    with open_pe(tmp_path, data) as pe:
+        reads, plain = [], pe.reader.read
+        pe.reader.read = lambda *args, **kwargs: reads.append(args) or plain(*args, **kwargs)
+        return parse_resources(Ctx(pe.reader, None, Limits()), pe.smap, pe.resource.rva, pe.resource.size), len(reads)
+
+
+def test_a_fan_goes_to_the_file_once_for_a_block_and_not_for_each_entry(tmp_path):
+    # Every read verifies a whole block and asks for the state of the file twice. One read for each of the 4096 records
+    # took 0.26 s on a hosted Windows runner. The records lie one behind the other, 256 in a block;
+    # one that crosses into the next block is read by itself.
+    fan = Dir([(i, Data(b'x')) for i in range(1, 4097)])
+    data, _info = rsrc_pe(Dir([(RT_RCDATA, fan)]))
+    inventory, reads = counted(tmp_path, data)
+    assert len(inventory.leaves) == 4096 and reads <= 2 * 4096 * 16 // VERIFY_BLOCK_BYTES + 10
+
+
+def test_the_first_bytes_of_neighbouring_leaves_are_read_once_for_a_block(tmp_path):
+    fan = Dir([(i, Data(PE_STUB)) for i in range(1, 1025)])
+    data, _info = rsrc_pe(Dir([(RT_RCDATA, fan)]))
+    inventory, reads = counted(tmp_path, data)
+    assert len(inventory.embedded_pe) == 1024 and reads <= 1024 * (16 + 2 * len(PE_STUB)) // VERIFY_BLOCK_BYTES + 10
+
+
+@FAST
+@given(size=st.integers(1, 3 * VERIFY_BLOCK_BYTES), reads=st.lists(
+    st.tuples(st.integers(-3, 3 * VERIFY_BLOCK_BYTES + 3), st.integers(-1, VERIFY_BLOCK_BYTES + 9)), max_size=12))
+def test_a_read_through_the_held_block_gives_the_bytes_of_the_file(size, reads):
+    body = bytes(i * 7 % 251 for i in range(size))
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / 'x.bin'
+        path.write_bytes(body)
+        with VerifiedArtifactReader.open_path(path) as reader:
+            ctx = Ctx(reader, None, Limits())
+            blocks = _Blocks(ctx)
+            for offset, length in reads:
+                assert blocks.read(offset, length) == ctx.read(offset, length)
+
+
 def test_fan_over_the_entry_cap_is_cut_and_reported(tmp_path):
     fan = Dir([(i, Data(b'x')) for i in range(1, 80)])
     data, _info = rsrc_pe(Dir([(RT_RCDATA, fan)]))
@@ -378,15 +419,18 @@ def test_node_limit_boundary_is_exact(tmp_path):
     assert short.leaves == () and 'resource_nodes_over_cap' in codes
 
 
-def test_name_reads_never_exceed_the_name_cap(tmp_path):
+def test_name_reads_never_exceed_the_name_cap(tmp_path, monkeypatch):
     root = Dir([(RT_ICON, Dir([(Name('N' * 65_535), Data(b'x'))]))])
     data, _info = rsrc_pe(root)
     with open_pe(tmp_path, data) as pe:
-        lengths = []
-        original = pe.reader.read
+        lengths, asked = [], []
+        original, small = pe.reader.read, _Blocks.read
         pe.reader.read = lambda offset, length, **kw: lengths.append(length) or original(offset, length, **kw)
+        monkeypatch.setattr(_Blocks, 'read', lambda self, offset, length: (
+            asked.append(length) or small(self, offset, length)))
         parse_resources(pe.ctx, pe.smap, pe.resource.rva, pe.resource.size)
-    assert lengths and max(lengths) <= 2 + 2 * DEFAULT_RESOURCE_LIMITS.max_name_chars
+    assert asked and max(asked) <= 2 + 2 * DEFAULT_RESOURCE_LIMITS.max_name_chars
+    assert lengths and max(lengths) <= VERIFY_BLOCK_BYTES       # what the reader takes from the file for any read
 
 
 def test_numeric_ids_use_the_low_sixteen_bits_like_the_loader(tmp_path):

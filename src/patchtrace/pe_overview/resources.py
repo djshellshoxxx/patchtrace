@@ -17,6 +17,7 @@ import struct
 import time
 from dataclasses import dataclass
 
+from patchtrace.artifact_bytes import VERIFY_BLOCK_BYTES
 from patchtrace.hostile_text import replace_hostile
 
 from ._common import Ctx
@@ -154,18 +155,39 @@ def parse_resources(ctx: Ctx, smap: SectionMap, rva: int, size: int,
     if not spans or spans[0].length < _DIR_HEADER:
         ctx.warn('resource_dir_unreadable', 'the resource directory is not backed by file data')
         return None
-    walk = _Walk(ctx, smap, _Tree(ctx, rva, spans[0].file_offset, spans[0].length), limits, started)
+    walk = _Walk(ctx, smap, _Tree(_Blocks(ctx), rva, spans[0].file_offset, spans[0].length), limits, started)
     walk.run()
     leaves = tuple(sorted(walk.leaves, key=_leaf_key))
     embedded = walk.sniff(leaves)
     return ResourceInventory(leaves, _by_type(leaves), embedded, walk.truncated)
 
 
+class _Blocks:
+    """Small reads through the block that was read last.
+
+    A read of the file verifies a whole block and asks twice whether the file changed. The records of a directory lie
+    one behind the other, so a read for each of them would verify the same block up to 256 times.
+    """
+
+    def __init__(self, ctx: Ctx):
+        self._ctx = ctx
+        self._start, self._held = 0, b''
+
+    def read(self, offset: int, length: int) -> bytes:
+        """The same bytes as `Ctx.read`."""
+        start = offset - offset % VERIFY_BLOCK_BYTES
+        if offset < 0 or length <= 0 or offset + length > start + VERIFY_BLOCK_BYTES:
+            return self._ctx.read(offset, length)
+        if start != self._start or not self._held:
+            self._start, self._held = start, self._ctx.read(start, VERIFY_BLOCK_BYTES)
+        return self._held[offset - start:offset - start + length]
+
+
 @dataclass(frozen=True, slots=True)
 class _Tree:
     """The file-backed window holding the directory structures; offsets are relative to the directory RVA."""
 
-    ctx: Ctx
+    blocks: _Blocks
     rva: int
     file_offset: int
     limit: int
@@ -174,7 +196,7 @@ class _Tree:
         """Up to `length` bytes at `offset`, never past the window."""
         if offset < 0 or length <= 0 or offset >= self.limit:
             return b''
-        return self.ctx.read(self.file_offset + offset, min(length, self.limit - offset))
+        return self.blocks.read(self.file_offset + offset, min(length, self.limit - offset))
 
 
 def _ident_key(value: int | str | None) -> tuple[int, int, str]:
@@ -221,7 +243,7 @@ class _Walk:
                 continue
             if not self._tick():
                 break
-            if self.ctx.read(leaf.offset, 2) == b'MZ':
+            if self.tree.blocks.read(leaf.offset, 2) == b'MZ':
                 found.append(leaf)
         return tuple(found)
 
