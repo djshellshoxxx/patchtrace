@@ -36,7 +36,8 @@ _NUMBER = re.compile(r'^[0-9][0-9a-fA-F]*H?$')
 _CLANG_FUNCTION = re.compile(r'^("?)([^\s:"]+)\1:\s*# (?:@|-- Begin function)')
 _CLANG_PART = re.compile(r'^\.seh_proc\s+("?)([^\s"]+)\1\s*$')     # a handler stands inside the text of its function
 _CLANG_ENTRY = re.compile(r'^\s+\.long\s+(LBB\d+_\d+)-\.LJTI')
-_COMPUTED_JUMP = re.compile(r'^jmpq?\s+\*?%?r\w+$')
+# through a register, and not a last call of a function whose name begins with r
+_COMPUTED_JUMP = re.compile(r'^jmpq?\s+\*?%?r(?:[abcd]x|[sd]i|[sb]p|[89]|1[0-5])$')
 _PLACE = re.compile(r'\$LN\d+(?:@[^\s\[\],+*]+)?|\$ehgcr_\d+_\d+|\bLBB\d+_\d+|\.Ltmp\d+')
 _NUMBERED = re.compile(r'(\$T|\btv|\$SG|\.L[A-Za-z]+)\d+(?:_\d+)?')         # names of the compiler for its own things
 _PART = re.compile(r'\?(?:filt|fin|catch|dtor|unwind)\$\d+@(?:\?0\?(?P<cl>.+)@4HA|0@(?P<clang>.+)@@)'
