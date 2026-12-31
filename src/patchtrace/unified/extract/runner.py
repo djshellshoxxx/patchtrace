@@ -394,8 +394,7 @@ def _spawn(cfg: BackendConfig, work: Path, request: ExtractRequest, limits: Unif
     request_path = work / 'request.json'
     request_path.write_text(request.model_dump_json(), encoding='utf-8', newline='\n')
     env = backend_module._environment(cfg, work / 'ghidra-settings')
-    # Not resolved: a venv interpreter is a symlink/launcher whose location selects its site-packages.
-    argv = [os.path.abspath(cfg.python_executable), '-B', '-X', 'utf8', str(script), '--request', str(request_path)]
+    argv = [backend_module.interpreter(cfg), '-B', '-X', 'utf8', str(script), '--request', str(request_path)]
     guard = OutputGuard(work / 'out', emit, limits.l05_output_bytes, limits.l37_progress_bytes,
                         limits.l36_retained_gzf_bytes)
     result = runner(argv, cwd=work, env=env, cancel=budget.cancel or threading.Event(), timeout_seconds=timeout,
@@ -478,7 +477,7 @@ def self_check(cfg: BackendConfig, budget: Budget | None = None, *,
         script.write_bytes(script_bytes())
         (work / 'ghidra-settings').mkdir()
         env = backend_module._environment(cfg, work / 'ghidra-settings')
-        argv = [os.path.abspath(cfg.python_executable), '-B', '-X', 'utf8', str(script), '--self-check']
+        argv = [backend_module.interpreter(cfg), '-B', '-X', 'utf8', str(script), '--self-check']
         result = runner(argv, cwd=work, env=env, cancel=budget.cancel or threading.Event(), timeout_seconds=120.0,
                         separate_streams=True, log_limit=STDOUT_LIMIT, stderr_limit=STDERR_LIMIT)
         for line in result.log_tail.splitlines():
