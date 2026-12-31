@@ -320,6 +320,24 @@ def e_load_rel(rva, r, reg, base, index, scale=4, refs=()):
                  'MOVSXD', FALL, f'MOVSXD {reg},dword ptr [{base} + {index}*0x{scale:x}]')
 
 
+def _indexed64(opcode, mnemonic, rva, r, reg, base, index):
+    raw = bytes((0x48, opcode, 0x04 | R64[reg] << 3, 3 << 6 | R64[index] << 3 | R64[base]))
+    return _insn(raw, 'f8ffc700', [
+        [OPT_REG, '00003800', [['reg', reg]], []],
+        [OPT_DYN, '000000ff', [['reg', base], ['reg', index], ['scalar', 8]], []]],
+        mnemonic, FALL, f'{mnemonic} {reg},qword ptr [{base} + {index}*0x8]')
+
+
+def e_load_x64(*args):
+    """MOV reg64, qword ptr [base64 + index64*8]."""
+    return _indexed64(0x8B, 'MOV', *args)
+
+
+def e_add_x64(*args):
+    """ADD reg64, qword ptr [base64 + index64*8]."""
+    return _indexed64(0x03, 'ADD', *args)
+
+
 def e_load_byte_tab(rva, r, reg, base, index, table, refs=()):
     """MOVZX reg32, byte ptr [base64 + index64 + table_rva]: the byte table of a two-level switch (MSVC),
     without a reference."""
@@ -476,7 +494,7 @@ ENCODERS = {
     'load_rel': e_load_rel, 'load_byte_tab': e_load_byte_tab, 'add_rr64': e_add_rr64, 'cmov64': e_cmov64,
     'switch_mem': e_switch_mem, 'switch_ptr': e_switch_ptr, 'shl_ri64': e_shl_ri64, 'lea_x': e_lea_x,
     'load_m64': e_load_m64, 'sub_rr64': e_sub_rr64, 'add_ri64': e_add_ri64, 'imul_s64': e_imul_s64,
-    'cmp_s8': e_cmp_s8,
+    'cmp_s8': e_cmp_s8, 'load_x64': e_load_x64, 'add_x64': e_add_x64,
 }
 
 

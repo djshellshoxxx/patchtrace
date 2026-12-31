@@ -27,6 +27,7 @@ _BYTE_CODES = (b'\x80', b'\x88', b'\x8a', b'\xc6', MOVZX_BYTE, b'\x0f\xbe')
 _WORD_CODES = (b'\x0f\xb7', b'\x0f\xbf')
 
 _COPIES = frozenset({'MOV', 'MOVZX', 'MOVSX', 'MOVSXD'})
+_SUMS = frozenset({'ADD', 'SUB'})
 # These write their first operand at most. All others end the walk.
 _SETS_FLAGS = frozenset(
     'ADD SUB ADC SBB AND OR XOR INC DEC NEG SHL SHR SAR SHLD SHRD ROL ROR BTS BTR BTC BSF BSR TZCNT LZCNT '
@@ -87,6 +88,9 @@ class TableRead(NamedTuple):
     # None: it computes the address in a way that names no table and no index. An operand without an index is the slot of
     # the stack from which the function takes the target or the address of the entry.
     op: RawOp | None
+    # The entry is one part of a sum or a difference that is no offset from its table (`&&zero + table[i]`
+    # with 8 bytes for each entry), so it does not say by itself where the jump goes. `op` is None then.
+    part: bool = False
 
 
 class ByteRead(NamedTuple):
@@ -125,6 +129,19 @@ def _register(op: RawOp) -> tuple[str, int] | None:
 def destination(insn: RawInsn) -> tuple[str, int] | None:
     reads = _WRITES_NOTHING | {'PUSH', 'JMP', 'CALL'}
     return _register(insn.ops[0]) if insn.ops and insn.mnem not in reads else None
+
+
+def _adds(insn: RawInsn) -> bool:
+    """Whether an instruction adds a register or memory to a 64-bit register, or subtracts it."""
+    if insn.mnem not in _SUMS or len(insn.ops) != 2 or (destination(insn) or ('', 0))[1] != 64:
+        return False
+    return [kind for kind, _value in insn.ops[1].objs] != ['scalar']
+
+
+def _loads_64(insn: RawInsn) -> bool:
+    """Whether an instruction gives a register 8 bytes as they are."""
+    written = destination(insn)
+    return insn.mnem == 'MOV' and written is not None and written[1] == 64
 
 
 def register_copy(insn: RawInsn) -> tuple[str, ...]:
@@ -466,17 +483,23 @@ class Walk:
         all. Several ways can have a read each. The address of the entry can be computed first (`LEA RCX,[R15 +
         RDX*8]; JMP [RCX]`); that is the same read. They are not all when the walk was cut off, or when another way
         brings a value that is not understood: a call, memory, the caller, arithmetic. Without any read such a value is
-        a pointer, and the jump has no table."""
+        a pointer, and the jump has no table.
+
+        An entry with 4 bytes that is added to something is an offset (GCC, LLVM). One with 8 bytes is no
+        address then, and nothing in a difference is an offset from the table: these reads are not understood
+        (`part`)."""
         op = next(iter(self.record.insns[jump].ops), None)
         target = None if op is None or scale(op) else _register(op)
         if target is None:
             reads, known = ([TableRead(jump, op)], True) if op is not None and scale(op) else self._computed(jump, op)
             return reads, known or not reads
         out, slots, steps, known = set(), set(), 0, True
-        start = (self.block_of[jump], jump, frozenset(target[:1]), True)
+        start = (self.block_of[jump], jump, frozenset(target[:1]), True, '')
         todo, seen = [start], {start}
         while todo:
-            block, at, wanted, clear = todo.pop()  # `clear`: nothing but constants was left out of the sum
+            # `clear`: nothing but constants was left out of the sum. `sums`: `ADD` when something was added
+            # on the way, `SUB` when something was subtracted.
+            block, at, wanted, clear, sums = todo.pop()
             while wanted and steps < MAX_STEPS:
                 steps += 1
                 self.spend(1)
@@ -486,7 +509,8 @@ class Walk:
                         return self._ordered(out), False
                     if not self.into[block] or self.record.blocks[block].rva == self.record.rva:
                         known = False
-                    states = {(number, end, wanted, clear) for number, end, _branch in self._ways(block)}
+                    ways = self._ways(block)
+                    states = {(number, end, wanted, clear, sums) for number, end, _branch in ways}
                     wanted = frozenset()
                 else:
                     at -= 1
@@ -494,20 +518,31 @@ class Walk:
                     if not (changed := _changed_registers(insn) & wanted):
                         continue
                     rest, source = wanted - changed, insn.ops[1] if len(insn.ops) == 2 else None
-                    found, sound = self._entry(at, source) if insn.mnem in _COPIES or insn.mnem[:4] == 'CMOV' else ([], True)
-                    if rest and found and not any(read.op is None or scale(read.op) for read in found):
+                    adds = _adds(insn)
+                    if adds or insn.mnem == 'LEA' and source is not None and len(registers(source)) > 1:
+                        sums = sums or 'ADD' if insn.mnem != 'SUB' else 'SUB'
+                    copies = insn.mnem in _COPIES or insn.mnem[:4] == 'CMOV'
+                    found, sound = self._entry(at, source) if copies or adds else ([], True)
+                    if adds or sums == 'SUB' or sums and _loads_64(insn):
+                        found = [
+                            read if read.op and not scale(read.op) else TableRead(read.at, None, True)
+                            for read in found
+                        ]
+                    read_by_index = any(read.op is None or scale(read.op) for read in found)
+                    if (rest or adds) and not read_by_index:
                         slots.update(found)  # the base, if another part of the sum is the entry
                         found = []
                     out.update(found)
                     parts = self._parts(insn) if len(changed) == 1 else None
                     if insn.mnem[:4] == 'CMOV':  # one way with the source, and one with what the register held before
                         if parts:
-                            states = {(block, at, rest | parts, clear)}
+                            states = {(block, at, rest | parts, clear, sums)}
                         known &= bool(found or parts) and sound
                     elif found:
                         known, wanted, clear = known and sound, frozenset(), True
                     else:
-                        wanted, clear = rest | (parts or frozenset()), clear and parts is not None
+                        clear &= parts is not None
+                        wanted = rest | (changed if parts is None and adds else parts or frozenset())
                     known &= bool(wanted) or clear
                 todo += sorted(states - seen, key=lambda state: state[:2])
                 seen |= states
@@ -535,11 +570,11 @@ class Walk:
         found, kinds = _register(source), [kind for kind, _value in source.objs]
         if insn.mnem == 'LEA':
             return frozenset(registers(source)) if scale(source) < 2 else None
-        if insn.mnem not in _COPIES and insn.mnem != 'ADD' and insn.mnem[:4] != 'CMOV':
+        if insn.mnem not in _COPIES and insn.mnem not in _SUMS and insn.mnem[:4] != 'CMOV':
             return None
         if found is None and kinds != ['scalar'] or found and found[1] < 32:
             return None
-        return frozenset((*(found[:1] if found else ()), *(written[:1] if insn.mnem == 'ADD' else ())))
+        return frozenset((*(found[:1] if found else ()), *(written[:1] if insn.mnem in _SUMS else ())))
 
     def _code(self, insn: RawInsn) -> bytes:
         return self.record.raw[insn.off : insn.off + insn.length]

@@ -838,12 +838,15 @@ class _Finder:
                 return
 
     def is_unread(self, jump: _Jump, skip: set[int]) -> bool:
-        """Whether a jump without known targets reads 4 bytes from a table that nothing tells: the function names data,
-        but no array whose first offset or RVA leads to other code (`return handlers[i](x);`). The tables at `skip`
-        belong to other jumps."""
+        """Whether a jump without known targets reads a difference of two labels from a table, or 4 bytes from
+        one that nothing tells: the function names data, but no array whose first offset or RVA leads to other
+        code (`return handlers[i](x);`). The tables at `skip` belong to other jumps."""
+        reads = self.walk.table_reads(jump.last)[0]
+        if any(read.part for read in reads):
+            return True
         fits = [
             [bool(self.steps(read, form)) for form in (OFFSETS, ADDRESSES)]
-            for read in self.walk.table_reads(jump.last)[0]
+            for read in reads
             if read.op is not None and scale(read.op)
         ]
         if [True, False] not in fits or self.use(jump).arrays:

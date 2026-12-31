@@ -812,3 +812,58 @@ def test_offsets_that_count_from_a_label_are_not_read(tmp_path, targets):
         for stamp, order in enumerate((OPS, SWAPPED))
     )  # fmt: skip
     assert_not_compared(compare(tmp_path, old, new))
+
+
+DIFFERENCES = {
+    'added': [('lea_g', 'RAX', 'zero'), ('add_x64', 'RAX', 'RBX', 'RCX')],
+    'loaded': [('load_x64', 'RAX', 'RBX', 'RCX'), ('lea_g', 'RDI', 'zero'), ('add_rr64', 'RAX', 'RDI')],
+    'base-first': [('lea_g', 'RDI', 'zero'), ('load_x64', 'RAX', 'RBX', 'RCX'), ('add_rr64', 'RDI', 'RAX'),
+                   ('mov_rr64', 'RAX', 'RDI')],
+    'sum': [('lea_g', 'RDI', 'zero'), ('load_x64', 'RAX', 'RBX', 'RCX'), ('lea_x', 'RAX', 'RDI', 'RAX', 1)],
+}  # fmt: skip
+
+
+@pytest.mark.parametrize('targets', [NAMES, ('one',), ()], ids=['all-targets', 'one-target', 'no-target'])
+@pytest.mark.parametrize('shape', sorted(DIFFERENCES))
+def test_differences_of_labels_with_8_bytes_are_not_read(tmp_path, shape, targets):
+    """`static const long table[] = {&&one - &&zero, ..}; goto *(&&zero + table[i])`. An entry is no address,
+    and without known targets the jump counted as a tail call."""
+    body = [('lea_g', 'RBX', DATA_RVA), ('label', 'again'), *FRONTS['mask'], *DIFFERENCES[shape],
+            ('switch_jmp', 'RAX', targets), *TAIL]  # fmt: skip
+    labels = assemble(TEXT, body, {})[1]
+    old, new = (
+        Side(tmp_path, f'side{stamp}', body, b'', stamp=stamp, others=READERS,
+             data=struct.pack('<8q', *(labels[name] - labels['zero'] for name in order)))
+        for stamp, order in enumerate((OPS, SWAPPED))
+    )  # fmt: skip
+    assert_not_compared(compare(tmp_path, old, new))
+
+
+@pytest.mark.parametrize('sum_', ['ADD RAX,8', 'LEA RAX,[RAX + 8]', 'MOV RCX,RAX'])
+def test_an_address_plus_a_number_stays_an_address(sum_):
+    walk, size = walk_of((['MOV RAX,[RBX + RCX*8]', sum_, 'JMP RAX'], {}))
+    (read,), _complete = walk.table_reads(size - 1)
+    assert read.op is not None and not read.part
+
+
+@pytest.mark.parametrize('sum_', ['ADD RAX,[RSP + 32]', 'ADD RAX,[RSI + 8]', 'ADD RAX,RDX'])
+def test_the_base_can_be_added_from_memory(sum_):
+    """GCC adds the address of the table from its slot on the stack. The jump had no table then."""
+    walk, size = walk_of((['MOVSXD RAX,[RBX + RCX*4]', sum_, 'JMP RAX'], {}))
+    (read,), complete = walk.table_reads(size - 1)
+    assert complete and (read.at, scale(read.op), read.part) == (0, 4, False)
+
+
+@pytest.mark.parametrize(
+    'code',
+    [
+        ['MOVSXD RAX,[RBX + RCX*4]', 'SUB RDX,RAX', 'MOV RAX,RDX'],
+        ['SUB RAX,[RBX + RCX*8]'],
+        ['LEA RCX,[RBX + RCX*8]', 'ADD RAX,[RCX]'],
+        ['ADD RAX,[RBX + RCX*4]', 'ADD RAX,8'],
+    ],
+)
+def test_a_part_of_a_sum_is_no_address(code):
+    walk, size = walk_of(([*code, 'JMP RAX'], {}))
+    (read,), _complete = walk.table_reads(size - 1)
+    assert read.op is None and read.part
