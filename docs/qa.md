@@ -1,3 +1,27 @@
+## December 31 — the unified engine checked on the output of Microsoft's compiler (after #397)
+
+The unified engine reads jump tables and exception tables out of a DLL, and its tests for the forms of `cl.exe` were made by
+hand. `tools/live_msvc_check.py` now compares what the engine reads with the listing that the compiler writes itself
+(`08-evaluation.md` s7, checks M0 to M7). The DLLs are read only and never run.
+
+- **Local run, not evidence for `cl.exe`:** Linux, Ghidra 12.0.4, four pairs that clang 18.1.3 built for the Windows target.
+  All checks passed: jump tables read in full 22 of 24, 20 of 22, 3 of 3 and 3 of 3; unchanged functions that moved and have
+  a proof 19 of 31, 19 of 31, 15 of 16 and 14 of 16; no changed function has a proof. 13 kinds of fault made on purpose each
+  fail. A build without any jump table passes and says that there was none to read.
+- **Exception handlers that only jump to an import** (`__CxxFrameHandler3` through a stub) get the name of that import (ingest
+  revision 11). On eight DLLs of the first version of the pairs, unchanged moved functions with a proof went from 15 to 19 of
+  31 (twice) and from 0 to 14 of 15 (twice).
+- **One released DLL of `cl` 19.44** (zlib 1.3.1, the same file on both sides): its 3 jump tables are read as the listing
+  shows them, and 4 of 4 handlers are named. This says nothing about changed functions.
+- **Reviews:** an independent review found eight faults of the check (a proof with another function counted as right, handlers
+  and forms that nothing asked for, a parser that could read less without a failure, one job that could take another one
+  away); all are fixed. The second review found one more: a compiler that makes comparisons of every `switch` failed the
+  check four times without a fault.
+- **Tests:** the unified, compiler check and workflow tests on Linux: 6,186 passed on a tree that also holds later rule work;
+  the tests of this change alone 177 passed. Whole suite: hosted, see below.
+- **Open:** the first hosted run on real output of `cl.exe` (jobs `msvc-windows` and `msvc-linux` of `live-unified.yml`).
+  `__CxxFrameHandler4`, `/EHa`, tables in `.rdata`, tables behind the code and `/INCREMENTAL` are unproved until then.
+
 ## December 31 — exception tables, jump tables, calls, the disassembly pane, search and untrusted text (#397)
 
 Follow-up of #396: the open points of its matching proofs, 21 confirmed defects of a fifth discovery round (trust boundaries,
