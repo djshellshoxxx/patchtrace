@@ -61,6 +61,7 @@ def _collect_qt_garbage(request):
     yield
     if 'qtbot' in request.fixturenames:
         _let_go_of_held_keys()
+        _stop_export_previews()
         gc.collect()
 
 
@@ -72,6 +73,15 @@ def _let_go_of_held_keys():
     from PySide6.QtWidgets import QWidget
     if QGuiApplication.keyboardModifiers() != Qt.KeyboardModifier.NoModifier:
         QTest.keyRelease(QWidget(), Qt.Key.Key_Control)
+
+
+def _stop_export_previews():
+    """An Export dialog that a test never showed has no end that stops it: its timer started a build, and a thread, in
+    whichever Qt test of the process came next."""
+    from PySide6.QtWidgets import QApplication
+    for widget in QApplication.allWidgets():
+        if preview := getattr(widget, 'preview_state', None):
+            preview.stop()
 
 
 def pytest_collection_finish():
