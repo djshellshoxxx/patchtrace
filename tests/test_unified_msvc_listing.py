@@ -192,6 +192,36 @@ def test_a_table_in_another_segment_has_no_place():
     assert found.unread == () and [(t.at, t.cases) for t in found.tables[0x10a0]] == [(None, (0x10b7, 0x10b4, 0x10b7))]
 
 
+def renamed(text: str, name: str, cases: str = '') -> str:
+    """The text for another function. `cases` are the blocks of its table: 4 and 5 stand for the labels."""
+    if cases:
+        text = text.replace(IMAGEREL, '$LN8@other' + ''.join(f'\tDD\timagerel $LN{case}@other\n' for case in cases))
+    return text.replace('@other', '@' + name[:10]).replace('other', name)
+
+
+@pytest.mark.parametrize('order', ['DFDF', 'FDFD', 'FFDD', 'DDFF'])
+def test_tables_in_another_segment_of_two_functions_with_one_prefix(order):
+    """A label holds ten characters of the name and its number starts again in each function, so two functions can have
+    the same label. The tables stand in the order of the functions, in front of the code or behind it."""
+    names, given = ('pick_a_card', 'pick_a_care'), {'pick_a_card': '545', 'pick_a_care': '445'}
+    data = [renamed('CONST\tSEGMENT\n' + IMAGEREL + 'CONST\tENDS\n', name, given[name]) for name in names]
+    code = [renamed(PLAIN % '', name) for name in names]
+    assert all(text.count('$LN8@pick_a_car') == 1 for text in (*data, *code))
+    text = ''.join({'D': data, 'F': code}[kind].pop(0) for kind in order)
+    places = dict(zip(names, (0x2000, 0x3000), strict=True))
+    found = listing.read_listing(text).resolve(places)
+    assert found.unread == ()
+    assert {rva: table.cases for rva, [table] in found.tables.items()} == {
+        0x2000: (0x2017, 0x2014, 0x2017), 0x3000: (0x3014, 0x3014, 0x3017)}
+    # one table too few: which function has it is not known
+    lost = listing.read_listing(renamed(PLAIN % '', names[0]) + renamed(PLAIN % '', names[1])
+                                + renamed('CONST\tSEGMENT\n' + IMAGEREL + 'CONST\tENDS\n', names[1])).resolve(places)
+    assert lost.tables == {} and len(lost.unread) == 3
+    # nor does the table inside one of them stand for that of the other one
+    inside = listing.read_listing(renamed(PLAIN % INSIDE, names[0]) + renamed(PLAIN % '', names[1])).resolve(places)
+    assert list(inside.tables) == [0x2000] and '$LN8@pick_a_car is not in the listing' in inside.unread[0]
+
+
 def test_line_ends_of_windows_and_several_functions():
     text = (BYTES_AND_PLACES + PLAIN % INSIDE).replace('\n', '\r\n')
     assert sorted(listing.read_listing(text).resolve(SYMBOLS).tables) == [0x1040, 0x10a0]
@@ -204,9 +234,47 @@ def test_the_listing_of_clang_takes_the_places_from_the_map():
     assert [(t.at, t.cases) for t in found.tables[0x1040]] == [(None, (0x1050, 0x1053, 0x1050))]
 
 
+TWO = """\
+_TEXT	SEGMENT
+other PROC						; COMDAT
+  00000	8b 8c 82 00 00
+	00 00		 mov	 ecx, DWORD PTR $LN8@other[rdx+rax*4]
+  00007	48 03 ca	 add	 rcx, rdx
+  0000a	ff e1		 jmp	 rcx
+$LN4@other:
+  0000c	8b 8c 82 00 00
+	00 00		 mov	 ecx, DWORD PTR $LN9@other[rdx+rax*4]
+  00013	ff e1		 jmp	 rcx
+$LN5@other:
+  00015	ff e0		 jmp	 rax
+$LN8@other:
+  00017	00 00 00 00	 DD	 $LN5@other
+$LN9@other:
+  0001b	00 00 00 00	 DD	 $LN4@other
+other ENDP
+_TEXT	ENDS
+"""
+
+
+def test_the_jump_that_reads_a_table():
+    """It is the first computed jump behind the instruction that names the table."""
+    found = listing.read_listing(TWO).resolve(SYMBOLS)
+    assert found.unread == ()
+    assert [(table.cases, table.jump) for table in found.tables[0x10a0]] == [
+        ((0x10b5,), (0x10aa, 0x10ab)), ((0x10ac,), (0x10b3, 0x10b4))]
+    # two tables in front of one jump: which one it reads is not known
+    one = TWO.replace('  0000a	ff e1		 jmp	 rcx\n', '')
+    assert [table.jump for table in listing.read_listing(one).resolve(SYMBOLS).tables[0x10a0]] == [None, None]
+    # the listing of clang has no offsets, so the jump stands between two labels
+    symbols = {**SYMBOLS, 'LBB2_2': 0x1050, 'LBB2_4': 0x1053}
+    [table] = listing.read_listing(CLANG).resolve(symbols).tables[0x1040]
+    assert table.jump == (0x1040, 0x1050)
+
+
 def test_a_long_name_of_clang_has_its_comment_on_the_next_line():
     long = '"?risky@@YAHH@Z":                       # -- Begin function ?risky@@YAHH@Z\n'
-    text = CLANG.replace('pick:                                   # @pick\n', long)
+    text = CLANG.replace('pick:                                   # @pick\n', long).replace(
+        '.seh_proc pick', '.seh_proc "?risky@@YAHH@Z"')
     assert text != CLANG
     symbols = {'?risky@@YAHH@Z': 0x1040, 'LBB2_2': 0x1050, 'LBB2_4': 0x1053}
     assert list(listing.read_listing(text).resolve(symbols).tables) == [0x1040]
@@ -262,9 +330,75 @@ def test_the_text_of_one_function():
     assert listing.before_jumps(listing.text_of(CLANG, 'pick'), 2) == ['addq\t%rcx, %rax', 'jmpq\t*%rax']
 
 
+CATCH = """\
+text$x	SEGMENT
+value$ = 48
+?catch$%(n)s@?0?%(f)s@4HA PROC				; `%(f)s'::`1'::catch$%(n)s
+  00000	48 89 54 24 10	 mov	 QWORD PTR [rsp+16], rdx
+$LN%(l)s@%(s)s:
+  00005	83 c0 %(c)s	 add	 eax, %(d)s
+  00008	eb fb		 jmp	 SHORT $LN%(l)s@%(s)s
+  0000a	48 8d 05 00 00
+	00 00		 lea	 rax, $LN%(b)s@%(s)s
+  00011	c3		 ret	 0
+?catch$%(n)s@?0?%(f)s@4HA ENDP
+text$x	ENDS
+"""
+
+
+def handler(function: str, number: int, constant: int, label: int = 3, back: int = 7) -> str:
+    return CATCH % {'f': function, 's': function[:10], 'n': number, 'l': label, 'b': back, 'c': f'{constant:02x}',
+                    'd': constant}
+
+
+def test_the_code_of_a_function_does_not_tell_where_it_stands():
+    """What two builds are compared by: the bytes and the text, without the numbers that the compiler gives anew."""
+    def code(text: str) -> dict:
+        return listing.read_listing(text).code()
+    first, name = code(handler('cpp_body_changed', 0, 22)), '?catch$0@?0?cpp_body_changed@4HA'
+    assert list(first) == [name] and any('add eax, 22' in line for line in first[name])
+    assert code(handler('cpp_body_changed', 0, 22, label=9, back=4)) == first
+    assert code(handler('cpp_body_changed', 0, 23)) != first
+    # it goes back into its function, so the same code of another function leads elsewhere
+    assert list(code(handler('cpp_body_changes', 0, 22)).values()) != list(first.values())
+    # cl writes such a function twice
+    assert code(handler('cpp_body_changed', 0, 22) * 2) == first
+    helper = PLAIN % INSIDE
+    assert code(helper)['other'] == code(helper.replace('$LN4@', '$LN14@').replace('$LN8@', '$LN2@'))['other']
+    # the place on the stack stands in the bytes alone
+    assert code(handler('f', 0, 22).replace('54 24 10', '54 24 18')) != code(handler('f', 0, 22))
+    clang = CLANG.replace('	.seh_endproc\n', FUNCLET + '	.seh_endproc\n')
+    found = code(clang)
+    assert list(found) == ['pick', '?catch$2@?0?pick@4HA'] and len(found['?catch$2@?0?pick@4HA']) == 3
+    assert found == code(clang.replace('LBB2_', 'LBB7_').replace('$ehgcr_2_1', '$ehgcr_7_3'))
+    assert found['pick'] == code(CLANG)['pick']
+
+
+FUNCLET = """\
+"?catch$2@?0?pick@4HA":
+.seh_proc "?catch$2@?0?pick@4HA"
+	.seh_handler __CxxFrameHandler3, @unwind, @except
+LBB2_3:
+	movl	$54, g_log+16(%rip)             # 4-byte Spill
+	leaq	$ehgcr_2_1(%rip), %rax
+	retq                                    # CATCHRET
+"""
+
+
+@pytest.mark.parametrize('name, owner', [
+    ('?catch$2@?0?cpp_body_changed@4HA', 'cpp_body_changed'), ('?dtor$10@?0?seh_finally_same@4HA', 'seh_finally_same'),
+    ('?fin$1@?0??dllmain_crt_process_detach@@YAH_N@Z@4HA', '?dllmain_crt_process_detach@@YAH_N@Z'),
+    ('?filt$0@0@seh_filter_same@@', 'seh_filter_same'), ('seh_filter_same$filt$0', 'seh_filter_same'),
+    ('main$dtor$1', 'main'), ('f$fin$0', 'f'), ('f$catch$12', 'f'), ('touch', 'touch'),
+    ('?touch@@YAHH@Z', '?touch@@YAHH@Z'),
+])
+def test_the_function_of_a_handler(name, owner):
+    assert listing.owner_of(name) == owner
+
+
 # --- the comparison ---------------------------------------------------------------------------------------------------
 
-TRUE = listing.Table(0x10bc, (0x10b7, 0x10b4, 0x10b7), (0x10b7, 0x10b4, 0x10b7), None)
+TRUE = listing.Table(0x10bc, (0x10b7, 0x10b4, 0x10b7), (0x10b7, 0x10b4, 0x10b7), None, (0x10a8, 0x10a9))
 
 
 @pytest.mark.parametrize('cases, sure, state', [
@@ -282,8 +416,23 @@ def test_a_stored_table_is_compared_with_the_listing(cases, sure, state):
     assert finding.state == state
 
 
+def test_a_table_that_belongs_to_another_jump_of_the_function():
+    """Both tables are right and the two jumps have traded them, so the case of no number is right."""
+    second = TRUE._replace(cases=(0x10b4, 0x10b4), jump=(0x10b0, 0x10c0))
+    def states(*cases, truth=(TRUE, second)) -> list[str]:
+        return [found.state for found in listing.judge(
+            [Stored(0x10a0, ((cases[0], None),), 0x10a8), Stored(0x10aa, ((cases[1], None),), 0x10b4)], truth)]
+    assert states(TRUE.cases, second.cases) == ['complete', 'complete']
+    assert states(second.cases, TRUE.cases) == ['wrong', 'wrong']
+    assert states(second.cases[:1], second.cases) == ['wrong', 'complete']
+    # where the listing does not say which jump reads a table, any table of the function counts
+    loose = tuple(table._replace(jump=None) for table in (TRUE, second))
+    assert states(second.cases, TRUE.cases, truth=loose) == ['complete', 'complete']
+    assert [f.state for f in listing.judge([Stored(0x10d0, ((TRUE.cases, None),), 0x10d8)], (TRUE,))] == ['complete']
+
+
 def test_jumps_and_tables_that_stay_alone():
-    other = TRUE._replace(cases=(0x10b4, 0x10b4, 0x10b7))
+    other = TRUE._replace(cases=(0x10b4, 0x10b4, 0x10b7), jump=(0x10c0, 0x10c1))
     states = [f.state for f in listing.judge([Stored(0x10a0, ()), Stored(0x10b0, ((TRUE.cases, None),))], (TRUE, other))]
     assert states == ['not-read', 'complete']               # the other table is that of the jump that was not read
     assert [f.state for f in listing.judge([], (TRUE, other))] == ['missing', 'missing']

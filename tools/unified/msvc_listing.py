@@ -8,10 +8,13 @@ cl.exe writes with /FAcs the offset of every instruction, the labels between the
     $LN10@pick:
       00044	00 00 00 00	 DD	 $LN4@pick
 
-A label is `$LN<number>@<the first ten characters of the function>`, so it belongs to its function alone. The tables
-in the listing of clang (-S, AT&T syntax) hold `LBB2_4-.LJTI2_0`; there the map file says where the labels are. What
-cannot be put together is named in `Tables.unread`: a form that this module does not know must not look like a program
-without tables."""
+A label is `$LN<number>@<the first ten characters of the function>`, and the numbers start again in each function: two
+functions with the same ten characters can have the same labels. The tables in the listing of clang (-S, AT&T syntax)
+hold `LBB2_4-.LJTI2_0`; there the map file says where the labels are. What cannot be put together is named in
+`Tables.unread`: a form that this module does not know must not look like a program without tables.
+
+`Listing.code` has the code of each function in a form that two builds can be compared by, also of the functions that
+the compiler makes of a filter, a handler or a cleanup (`owner_of`)."""
 from __future__ import annotations
 
 import re
@@ -31,7 +34,13 @@ _JUMP_TABLE = re.compile(r'\$LN\d|\.LJTI')
 _WORDS = re.compile(r'\b(?:imagerel|FLAT|OFFSET|SHORT)\b:?\s*', re.IGNORECASE)
 _NUMBER = re.compile(r'^[0-9][0-9a-fA-F]*H?$')
 _CLANG_FUNCTION = re.compile(r'^("?)([^\s:"]+)\1:\s*# (?:@|-- Begin function)')
+_CLANG_PART = re.compile(r'^\.seh_proc\s+("?)([^\s"]+)\1\s*$')     # a handler stands inside the text of its function
 _CLANG_ENTRY = re.compile(r'^\s+\.long\s+(LBB\d+_\d+)-\.LJTI')
+_COMPUTED_JUMP = re.compile(r'^jmpq?\s+\*?%?r\w+$')
+_PLACE = re.compile(r'\$LN\d+(?:@[^\s\[\],+*]+)?|\$ehgcr_\d+_\d+|\bLBB\d+_\d+|\.Ltmp\d+')
+_NUMBERED = re.compile(r'(\$T|\btv|\$SG|\.L[A-Za-z]+)\d+(?:_\d+)?')         # names of the compiler for its own things
+_PART = re.compile(r'\?(?:filt|fin|catch|dtor|unwind)\$\d+@(?:\?0\?(?P<cl>.+)@4HA|0@(?P<clang>.+)@@)'
+                   r'|(?P<plain>.+)\$(?:filt|fin|catch|dtor|unwind)\$\d+')
 _SYMBOL = re.compile(r'^\s*[0-9a-f]{4}:[0-9a-f]{8}\s+(\S+)\s+([0-9a-f]{16})\s')
 _BASE = re.compile(r'^\s*Preferred load address is ([0-9a-f]+)', re.MULTILINE)
 
@@ -42,6 +51,7 @@ class Table(NamedTuple):
     cases: tuple[int, ...]          # where each number leads, through the table of bytes when there is one
     places: tuple[int, ...]         # the entries as they stand
     bytes_at: int | None
+    jump: tuple[int, int] | None = None     # the jump that reads it lies here; None when the listing does not say it
 
 
 class Tables(NamedTuple):
@@ -50,9 +60,11 @@ class Tables(NamedTuple):
 
 
 class Stored(NamedTuple):
-    """What ingest stored about one computed jump: the RVA of its block, and (cases, `BlockRow.sure`) of its tables."""
+    """What ingest stored about one computed jump: the RVA of its block, (cases, `BlockRow.sure`) of its tables, and the
+    RVA of the jump."""
     block: int
     tables: tuple[tuple[tuple[int | None, ...], int | None], ...]
+    jump: int | None = None
 
 
 class Finding(NamedTuple):
@@ -66,7 +78,11 @@ class _Function:
     first: int | None = None                            # the offset of its first instruction
     begins: str = ''                                    # the bytes of that, as hex; '' in a listing of clang
     labels: dict[str, int] = field(default_factory=dict)    # the offset; 0 for a label of clang, which the map has
-    reads: list[str] = field(default_factory=list)      # the labels in the operands of its instructions, in order
+    reads: list[tuple[str, int]] = field(default_factory=list)  # each label in an operand, and the jumps in front of it
+    # The computed jumps: the offset, None in a listing of clang, and the number of labels in front of the jump.
+    jumps: list[tuple[int | None, int]] = field(default_factory=list)
+    marks: list[str] = field(default_factory=list)      # all labels, in order
+    code: list[str] = field(default_factory=list)       # the bytes and the text of its instructions and data
 
 
 @dataclass(eq=False)
@@ -100,9 +116,12 @@ class Listing:
         used: list[_Array] = []
         for function in self.functions:
             reads = self._reads(function)
-            used += [array for pair in reads for array in pair if isinstance(array, _Array)]
+            used += [array for read in reads for array in read[:2] if isinstance(array, _Array)]
+            # of two tables in front of one jump it is not known which one the jump reads
+            jumps = Counter(jump for _places, _index, jump in reads)
             try:
-                found = [self._table(function, symbols, *pair) for pair in reads]
+                found = [self._table(function, symbols, places, index, jump if jumps[jump] == 1 else None)
+                         for places, index, jump in reads]
             except ValueError as error:         # which of the other tables is right is not known then
                 unread.append(f'{function.name}: {error}')
                 continue
@@ -112,27 +131,47 @@ class Listing:
                    if array.width == 'D' and _JUMP_TABLE.match(array.label) and array not in used]
         return Tables(tables, tuple(unread))
 
-    def _array(self, function: _Function, label: str) -> _Array | None:
-        """The one in the function when several have the name: a label is unique in its function only."""
-        arrays = [array for array in self.arrays if array.label == label]
-        return next((a for a in arrays if a.function is function), arrays[0] if len(arrays) == 1 else None)
+    def code(self) -> dict[str, tuple[str, ...]]:
+        """The code of each function. Equal code has equal lines, wherever it stands and however the compiler numbers
+        its labels: these get new numbers, in order. A label of another function is no more than a place in the
+        function that this one belongs to. cl writes a handler twice, which is no difference."""
+        found: dict[str, list[tuple[str, ...]]] = {}
+        for function in self.functions:
+            lines, seen = _plain_lines(function), found.setdefault(function.name, [])
+            if lines not in seen:
+                seen.append(lines)
+        return {name: tuple(line for lines in texts for line in lines) for name, texts in found.items()}
 
-    def _reads(self, function: _Function) -> list[tuple[_Array | str, _Array | None]]:
-        """(table of places, table of bytes that was read in front of it), as the instructions name them. The label alone
-        stands for a table that the listing does not have: no other data has such a label."""
-        found: list[tuple[_Array | str, _Array | None]] = []
+    def _array(self, function: _Function, label: str) -> _Array | None:
+        """The one in the function when several have the name: a label is unique in its function only. Others stand in
+        another segment. The first of them belongs to the first function that reads the label then, and so on: the
+        nearest function would be a tie, because a table can stand in front of its function or behind it."""
+        arrays = [array for array in self.arrays if array.label == label]
+        if own := next((array for array in arrays if array.function is function), None):
+            return own
+        readers = [each for each in self.functions if any(label == read for read, _jumps in each.reads)]
+        apart = [array for array in arrays if not any(array.function is each for each in readers)]
+        waiting = [each for each in readers if not any(array.function is each for array in arrays)]
+        if len(apart) != len(waiting):
+            return None
+        return next(array for array, reader in zip(apart, waiting, strict=True) if reader is function)
+
+    def _reads(self, function: _Function) -> list[tuple[_Array | str, _Array | None, int]]:
+        """(table of places, table of bytes that was read in front of it, jumps in front of it), as the instructions
+        name them. The label alone stands for a table that the listing does not have: no other data has such a label."""
+        found: list[tuple[_Array | str, _Array | None, int]] = []
         index = None
-        for label in function.reads:
+        for label, jumps in function.reads:
             array = self._array(function, label)
             if array is not None and array.width == 'B':
                 index = array
             else:
-                found.append((array or label, index))
+                found.append((array or label, index, jumps))
                 index = None
         return found
 
-    def _table(self, function: _Function, symbols: Mapping[str, int], places: _Array | str,
-               index: _Array | None) -> Table:
+    def _table(self, function: _Function, symbols: Mapping[str, int], places: _Array | str, index: _Array | None,
+               jump: int | None) -> Table:
         def place(label: str) -> int:
             if label in symbols:
                 return symbols[label]
@@ -154,7 +193,39 @@ class Listing:
             cases = tuple(entries[number] for number in numbers)
         at, bytes_at = (place(array.label) if array is not None and array.label in function.labels else None
                         for array in (places, index))
-        return Table(at, cases, entries, bytes_at)
+        return Table(at, cases, entries, bytes_at, self._jump(function, symbols, jump))
+
+    @staticmethod
+    def _jump(function: _Function, symbols: Mapping[str, int], number: int | None) -> tuple[int, int] | None:
+        """Where the computed jump lies. clang gives no offsets, but the map has the labels in front and behind."""
+        if number is None or number >= len(function.jumps):
+            return None
+        (offset, marks), begin = function.jumps[number], symbols[function.name]
+        if offset is not None:
+            at = begin + offset - (function.first or 0)
+            return at, at + 1
+        front, behind = ([symbols[label] for label in labels if label in symbols]
+                         for labels in (function.marks[:marks], function.marks[marks:]))
+        return max([begin, *front]), min([at for at in behind if at > begin], default=1 << 32)
+
+
+def owner_of(name: str) -> str:
+    """The function to which a filter, handler or cleanup belongs; any other function belongs to itself."""
+    match = _PART.fullmatch(name)
+    return name if match is None else match['cl'] or match['clang'] or match['plain']
+
+
+def _plain_lines(function: _Function) -> tuple[str, ...]:
+    own, owner = {*function.marks, *function.labels}, owner_of(function.name)
+    numbers: dict[str, str] = {}
+
+    def place(match: re.Match) -> str:
+        label = match[0]
+        return numbers.setdefault(label, f'L{len(numbers)}') if label in own else f'(in {owner})'
+
+    lines = [line if line.endswith(':') else _NUMBERED.sub(r'\1', _PLACE.sub(place, line)) for line in function.code]
+    return tuple(f'{numbers[line[:-1]]}:' if line.endswith(':') else line for line in lines
+                 if not line.endswith(':') or line[:-1] in numbers)
 
 
 class _Reader:
@@ -166,6 +237,8 @@ class _Reader:
         self.array: _Array | None = None        # to which the next data belong
         self.waiting: list[str] = []            # labels in front of the next line with an offset
         self.here = 0                           # the offset behind the last bytes
+        self.at: int | None = None              # the offset of the instruction, None in a listing of clang
+        self.raw = ''                           # its bytes, as hex
 
     def begin(self, name: str | None) -> None:
         self.place(self.here)
@@ -191,9 +264,15 @@ class _Reader:
             self.begin(match[1] if match[2] == 'PROC' else None)
         elif match := _CLANG_FUNCTION.match(line):
             self.begin(match[2])
+        elif match := _CLANG_PART.match(line):
+            if self.function is None or self.function.name != match[2]:
+                self.begin(match[2])
         elif match := _LABEL.match(line):
             self.array = None
             self.waiting.append(match[1])
+            if self.function is not None:
+                self.function.marks.append(match[1])
+                self.function.code.append(f'{match[1]}:')
             if match[1].startswith('LBB') and self.function is not None:
                 self.function.labels[self.waiting.pop()] = 0
         elif match := _CLANG_ENTRY.match(line):
@@ -205,22 +284,32 @@ class _Reader:
     def _bytes(self, line: str) -> None:
         text, label = line, self.waiting[-1] if self.waiting else None
         if match := _CODE.match(line):
-            self.here, text = int(match[1], 16), match[3] or ''
+            self.at = self.here = int(match[1], 16)
+            self.raw, text = match[2].replace(' ', ''), match[3] or ''
             if self.function is not None and self.function.first is None:
                 self.function.first, self.function.begins = self.here, match[2].replace(' ', '')
             self.place(self.here)
         elif match := _MORE.match(line):
             text = match[2] or ''
+            self.raw += match[1].replace(' ', '')
+        else:
+            self.at, self.raw = None, ''
         if match:
             self.here += len(match[len(match.groups()) - 1].replace(' ', '')) // 2
         if found := _DATA.match(text):
             values = [_WORDS.sub('', value).strip() for value in found[3].split(',')]
             self.data(found[2], found[1] or label, values)
+            if self.function is not None:
+                self.function.code.append(f'{self.raw} D{found[2]} {", ".join(values)}')
         elif text.strip() and not text.lstrip().startswith((';', '#', '.')):
             self.array = None
             if self.function is not None:
-                code = text.split(';')[0].split('# ')[0]
-                self.function.reads += [match[1] or match[2] for match in _LABELS_READ.finditer(code)]
+                code = ' '.join(text.split(';')[0].split('# ')[0].split())
+                self.function.code.append(f'{self.raw} {code}')
+                self.function.reads += [(match[1] or match[2], len(self.function.jumps))
+                                        for match in _LABELS_READ.finditer(code)]
+                if _COMPUTED_JUMP.match(code):
+                    self.function.jumps.append((self.at, len(self.function.marks)))
 
 
 def read_listing(text: str) -> Listing:
@@ -244,17 +333,20 @@ def read_map(text: str) -> dict[str, int]:
 
 def judge(stored: Iterable[Stored], truth: Sequence[Table]) -> list[Finding]:
     """What ingest stored for the jumps of one function against the tables of the listing. Only a claim can be wrong: a
-    table that counts as complete, or the entries that count as certain."""
+    table that counts as complete, or the entries that count as certain. A jump is compared with the table that it
+    reads; where the listing does not say which one that is, any table of the function counts."""
     found, left = [], list(truth)
     for jump in stored:
+        read = [table for table in truth if table.jump is not None and jump.jump is not None
+                and table.jump[0] <= jump.jump < table.jump[1]] or truth
         states = []
         for cases, sure in jump.tables:
             if not cases:
                 states.append('open')                       # a target that no table explains
                 continue
             claimed = cases if sure is None else cases[:sure]
-            fits = [table for table in truth if (table.cases == cases if sure is None
-                                                 else table.cases[:len(claimed)] == claimed)]
+            fits = [table for table in read if (table.cases == cases if sure is None
+                                                else table.cases[:len(claimed)] == claimed)]
             states.append('wrong' if not fits else 'complete' if sure is None else 'open')
             for table in fits[:1]:
                 if table in left:
@@ -294,5 +386,5 @@ def text_of(text: str, name: str, *, raw: bool = False) -> list[str]:
 def before_jumps(lines: Sequence[str], count: int) -> list[str]:
     """The `count` instructions that end with each jump through a register: how the code selects a case."""
     code = [line for line in lines if not line.endswith(':')]
-    ends = [number + 1 for number, line in enumerate(code) if re.match(r'jmpq?\s+\*?%?r\w+$', line)]
+    ends = [number + 1 for number, line in enumerate(code) if _COMPUTED_JUMP.match(line)]
     return [line for end in ends for line in code[max(end - count, 0):end]]
