@@ -50,7 +50,7 @@ from __future__ import annotations
 
 from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Mapping, Sequence, Set
+from collections.abc import Collection, Iterable, Mapping, Sequence, Set
 from copy import copy
 from typing import NamedTuple
 
@@ -176,6 +176,12 @@ def paired_cases(old: Leads, new: Leads) -> tuple[list[tuple[int, int]], bool]:
                 places.update(zip(one, other, strict=False))
     whole = old.known and new.known and lengths[0] == lengths[1] and all((a is None) == (b is None) for a, b in places)
     return sorted(pair for pair in places if None not in pair), whole
+
+
+def one_to_one(pairs: Collection[tuple[int, int]]) -> bool:
+    """Whether no two places have become one, and none two: else one of the pairs is wrong, whatever its two
+    addresses say."""
+    return len({a for a, _ in pairs}) == len(pairs) == len({b for _, b in pairs})
 
 
 class _Votes:
@@ -588,8 +594,11 @@ class TargetMap:
                 if pair not in self._derived and self._cases(*pair)[1] == CONFLICT:
                     others.add(pair)
                 for kind, t, u in self._shared_references(*pair):
-                    rows = self._rows(t, u) if kind == 'code' else set()
-                    if kind == 'code' and not rows and self._same_h1(t, u):
+                    rows = self._rows(t, u) if kind != 'data' else set()
+                    if (kind == 'case' and pair not in self._derived and (t, u) not in rows
+                            and self._leads_elsewhere(t, u, pair[1] - pair[0], 1, True)):
+                        others.add(pair)
+                    if kind != 'data' and not rows and self._same_h1(t, u):
                         callers[(t, u)].add(pair)
                         found.add((t, u))
                     elif pair in self._derived:
@@ -604,11 +613,11 @@ class TargetMap:
         return callers, others
 
     def _shared_references(self, t: int, u: int) -> list[tuple[str, int, int]]:
-        """The data and the functions, other than themselves, that two functions refer to at the same place, or
-        in the same entry of a jump table."""
+        """The data and the functions, other than themselves, that two functions refer to at the same place, and
+        those that the same entry of a jump table leads to (`case`)."""
         refs = self.older.refs(self._function('older', t)), self.newer.refs(self._function('newer', u))
         self.budget.tick(1 + sum(map(len, refs)))
-        return sorted({('code', *pair) for pair in self._cases(t, u)[0]} | {
+        return sorted({('case', *pair) for pair in self._cases(t, u)[0]} | {
                        (a.kind, a.target, b.target) for a, b in zip(*refs, strict=False)
                        if a.kind == b.kind and None not in (a.target, b.target) and (
                            a.kind == 'data' or a.kind == 'code' and (a.target, b.target) != (t, u)
@@ -663,7 +672,7 @@ class TargetMap:
         self.budget.tick(len(old.rows) + len(new.rows) + len(cases))
         states = {self._reference_state(at_old, at_new, a, b) for a, b in rows}
         states |= {self._code_state(at_old, at_new, a, b) for a, b in cases}
-        return states if all_rows and all_cases else states | {UNMAPPED}
+        return states if all_rows and all_cases and one_to_one(cases) else states | {UNMAPPED}
 
     def _reference_state(self, old: Places, new: Places, a: RefRow, b: RefRow) -> str:
         t, u = old.entry, new.entry
@@ -1143,17 +1152,25 @@ class TargetMap:
     def _refer_to_others(self, t: int, u: int, depth: int, checking: bool) -> bool:
         """Two functions with the same bytes and no matched row are not known to be the same function when
         they read or call two different things, or look-alikes of which it is not known whether they are the
-        same, or when a case of a `switch` is not known to lead to the same place. Computed once per depth and
-        state of the votes, so many callers of large functions cost no more."""
+        same, or when a case of a `switch` is not known to lead to the same place (`_leads_elsewhere` when that
+        is a function). Computed once per depth and state of the votes, so many callers of large functions cost
+        no more."""
         if depth >= MAX_THUNK_DEPTH:
             return False
         key = (t, u, depth, checking)
         if key not in self._others_cache:
             self._others_cache[key] = self._cases(t, u)[1] != MAPPED or any(
                 self.data_state(x, y) == CONFLICT if kind == 'data'
-                else self._calls_others(x, y, depth + 1, checking)
+                else kind == 'case' and self._leads_elsewhere(x, y, u - t, depth + 1, checking)
+                or self._calls_others(x, y, depth + 1, checking)
                 for kind, x, y in self._shared_references(t, u))
         return self._others_cache[key]
+
+    def _leads_elsewhere(self, t: int, u: int, moved: int, depth: int, checking: bool) -> bool:
+        """The same case of a `switch` in two functions, of which the second one stands `moved` behind the first
+        one, leads to two functions that are not known to be the same. Equal bytes say that what a function
+        calls moved just as far as the function. Where a case leads is not in its bytes, so this has to be seen."""
+        return u - t != moved and self.function_state(t, u, None, depth, checking) != MAPPED
 
     def _cases(self, t: int, u: int) -> tuple[frozenset[Voter], str]:
         """The functions that the same entries of the jump tables of two functions lead to, and what the other
@@ -1171,6 +1188,8 @@ class TargetMap:
                     states.add(UNMAPPED)                         # the numbers of their parts say nothing
                 elif not self.same_place(at_old, at_new, a, b):
                     states.add(CONFLICT)
+            if not one_to_one(led):
+                states.add(CONFLICT)
             self._cases_cache[t, u] = frozenset(led), next(
                 state for state in (CONFLICT, UNMAPPED, MAPPED) if state in states)
         return self._cases_cache[t, u]
@@ -1205,7 +1224,7 @@ class TargetMap:
             led, state = self._cases(t, u)
             self._open_cache[key] = (
                 state != MAPPED or any(self.function_state(x, y) != MAPPED for x, y in sorted(led))
-                or any(kind == 'code' and self._cases_open(x, y, depth + 1)
+                or any(kind != 'data' and self._cases_open(x, y, depth + 1)
                        for kind, x, y in self._shared_references(t, u)))
         return self._open_cache[key]
 

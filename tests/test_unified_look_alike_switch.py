@@ -228,6 +228,75 @@ def test_callers_that_agree_do_not_hide_another_function_two_calls_away(tmp_path
     assert targets.function_state(*wrappers, users[0]) == (MAPPED if known else UNMAPPED)
 
 
+LEAVES = {'read': lambda at: [('load_g', 'EAX', at)], 'write': lambda at: [('store_g', at, 'ECX')],
+          'address': lambda at: [('lea_g', 'RAX', at)]}
+
+
+def leaving(order, leaf, *, moved=0, users=3):
+    """`JMP [table + n * 8]` without a row. The cases in the table are its own block (`1`) and two functions, `A`
+    and `B`, with the same bytes, because each of them uses the object that lies as far away as that of the
+    other one. All of that `moved`, and so are the callers `user<n>`."""
+    at = {name: rva + moved for name, rva in {'small': 0x1000, 'A': 0x1080, 'B': 0x10c0}.items()}
+    unnamed = {name: {'name': f'FUN_{BASE + rva:x}', 'name_src': 'DEFAULT'} for name, rva in at.items()}
+    functions = [
+        function(at['small'], [('lea_g', 'RDX', DATA + moved), ('switch_mem', 'RDX', 'RCX', [
+            'one', *(at[case] for case in sorted({*order} - {'1'}))]), ('label', 'one'), ('ret',)], **unnamed['small']),
+        *(function(at[name], [*LEAVES[leaf](DATA + 0x100 + moved + at[name] - at['A']), ('ret',)], **unnamed[name])
+          for name in 'AB')]
+    for i in range(users):
+        at[f'user{i}'] = 0x1200 + moved + 0x40 * i
+        functions.append(function(at[f'user{i}'], [
+            ('mov_ri', 'EAX', 100 + i), ('add_ri', 'EAX', 5), ('mov_ri', 'ECX', 7), ('call', at['small']),
+            ('xor_rr', 'EBX', 'EBX'), ('add_ri', 'EAX', 3), ('ret',)], name=f'user{i}'))
+    cases = {'1': functions[0]['blocks'][-1][0], 'A': at['A'], 'B': at['B']}
+    entries = struct.pack(f'<{len(order)}Q', *(BASE + cases[case] for case in order))
+    return (functions, {rva: name for name, rva in at.items()},
+            {DATA + moved + place: byte for place, byte in enumerate(entries)})
+
+
+@pytest.mark.parametrize('leaf', LEAVES)
+@pytest.mark.parametrize('moved', [0, 0x40, 0x100])        # 0x40: B stands where A stood
+@pytest.mark.parametrize('new,same', [('1AB1', True), ('1BA1', False), ('1AA1', False), ('1BB1', False)])
+def test_cases_that_lead_to_functions_with_equal_bytes_are_told_apart(judged, new, same, moved, leaf):
+    """The bytes of a call say how far away the callee stands, but those of a `switch` do not say where its cases
+    lead, so equal bytes of the functions there are no sign that the same case leads to the same function."""
+    rows = judged(leaving('1AB1', leaf), leaving(new, leaf, moved=moved))
+    assert len(users(rows)) == 3
+    for _name, _row, facts in users(rows):
+        assert (facts.verdict in ('unchanged', 'cosmetic')) is same and not facts.deltas
+        assert dict(facts.channels)['C4'] == ('equal' if same else 'unavailable')
+
+
+@pytest.mark.parametrize('moved', [0, 0x200])
+@pytest.mark.parametrize('second,known', [(0x1500, True), (0x1540, False)], ids=['same', 'other'])
+def test_nor_do_they_hide_another_function_two_calls_away(tmp_path, monkeypatch, second, known, moved):
+    """As in `test_callers_that_agree_do_not_hide_another_function_two_calls_away`, but one case of each
+    dispatcher leaves it: that of the first one for the function at 0x1500, that of the other one for `second`,
+    which has the same bytes. Two more functions call the one at 0x1500, so it is known where that one went."""
+    wrappers, dispatchers, users = (0x1000, 0x1040), (0x1100, 0x1180), ((0x1300, 0x1340), (0x1380, 0x13c0))
+    others = 0x1600, 0x1640
+    readers = []
+    for side, (label, sha) in enumerate((('old', OLD_SHA), ('new', NEW_SHA))):
+        by = moved * side
+        reader = build_reader(tmp_path, label, [
+            *(function(at + by, [('call', to + by), ('ret',)])
+              for at, to in zip(wrappers, dispatchers, strict=True)),
+            *(function(at + by, SWITCH) for at in dispatchers),
+            *(function(user[side] + by, [('mov_ri', 'EAX', user[0]), ('call', wrappers[side] + by), ('ret',)])
+              for user in users),
+            *(function(at + by, [('load_g', 'EAX', at + by + 0x1e00), ('ret',)]) for at in (0x1500, 0x1540)),
+            *(function(at + by, [('mov_ri', 'EAX', at), ('call', 0x1500 + by), ('ret',)]) for at in others)],
+            sha=sha)
+        orders = {2: (1, 2, -(0x1500 + by)), 3: (1, 2, -(second + by))}
+        monkeypatch.setattr(reader, 'blocks', lambda fid, read=reader.blocks, orders=orders: [
+            block._replace(tables=(orders[fid],) if block.ord == 0 and fid in orders else None)
+            for block in read(fid)])
+        readers.append(reader)
+    pairs = [(old, new + moved) for old, new in (wrappers, *users, *zip(others, others, strict=True))]
+    targets = TargetMap(*readers, pairs, call_pairs={pairs[0]: None})
+    assert targets.function_state(*pairs[0], pairs[1]) == (MAPPED if known else UNMAPPED)
+
+
 def callers(orders, called, *, moved=0, apart=0):
     """Dispatchers without a row (`A` in front of `B`) with equal bytes and their own tables with the cases
     `orders`, and a function for each item of `called`: name -> the dispatchers that it calls. All of them
