@@ -104,12 +104,15 @@ def test_a_data_delta_names_the_counterpart_that_the_other_functions_know(tmp_pa
 
 
 def test_a_callee_without_a_known_counterpart_says_so_on_both_sides(tmp_path):
-    """The row of the callee is tentative, so it maps nothing: the address alone would read as no change at all."""
+    """No row pairs the two callees, and their code differs: the address alone would read as no change at all. A
+    tentative row says that they may be one function, so nothing is claimed then."""
     caller = function(0x1000, [('mov_ri', 'EAX', 1), ('call', 0x1200), ('ret',)], name='f')
-    old, new = (function(0x1200, [('mov_ri', 'EAX', value), ('ret',)], name='helper') for value in (1, 2))
-    facts = run_facts(tmp_path, [caller, old], [caller, new], tentative=('helper',)).facts('f')
+    images = [[caller, function(0x1200, [('mov_ri', 'EAX', value), ('ret',)], name='helper')] for value in (1, 2)]
+    facts = run_facts(tmp_path, *images, names=('f',)).facts('f')
     note = '0x1200 ; no confirmed counterpart'
     assert texts(facts, 'callee') == [('C4', note, note)]
+    paired = run_facts(tmp_path, *images, tentative=('helper',)).facts('f')
+    assert texts(paired, 'callee') == [] and paired.verdict == 'review' and dict(paired.channels)['C4'] == 'unavailable'
 
 
 def test_two_strings_with_the_same_stored_start_are_told_apart_by_their_digests(tmp_path):

@@ -113,7 +113,8 @@ def said(tmp_path, monkeypatch):
                 assert rows[fn['rva']].newer[0].rva == fn['rva']
                 calls = []
                 for d in found.deltas:
-                    texts = [None if text is None else int(text.split()[-1], 16) % BASE for text in (d.old, d.new)]
+                    texts = [None if text is None else int(text.partition(' ; ')[0].split()[-1], 16) % BASE
+                             for text in (d.old, d.new)]
                     calls.append((d.cls, *(at if at is None else side.get(at) for side, at in zip(names, texts, strict=True))))
                 assert bool(calls) == (dict(found.channels)['C4'] == 'differs') and (not calls or not found.proof)
                 callers.append(sorted(calls, key=repr))
