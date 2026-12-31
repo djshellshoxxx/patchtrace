@@ -13,7 +13,7 @@ import pytest
 from test_backend_bundle import make_bundle
 
 from patchtrace import backend
-from patchtrace.backend import BackendConfig, diagnose
+from patchtrace.backend import BackendConfig, diagnose, interpreter
 from patchtrace.backend_bundle import find_bundled_runtime
 from patchtrace.runtime_discovery import (
     RuntimeCandidates,
@@ -491,6 +491,11 @@ def test_the_checked_bundle_is_the_one_that_starts_behind_a_link(exe, tmp_path, 
     config = bundle_config(BackendConfig('', ''), work_dir=tmp_path / 'work')
     assert config.bundle
     require_bundle_ok(config)
+    # Python, Ghidra and Java of the run all come from there.
+    argv = backend._ghidriff_argv(config, *(tmp_path / name for name in ('older', 'newer', 'raw', 'engine', 'gzfs')))
+    assert argv[0] == interpreter(config)
+    assert Path(argv[0]).samefile(real / 'backend' / 'payload' / 'python' / 'bin' / 'python3')
+    assert all(Path(path).resolve().is_relative_to(real) for path in (config.ghidra_dir, config.java_home))
     cut_file(near)
     require_bundle_ok(config)
     cut_file(real)

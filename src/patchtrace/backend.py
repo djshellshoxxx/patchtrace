@@ -269,6 +269,13 @@ def build_child_env(base: Mapping[str, str], config: BackendConfig, settings_dir
     return env
 
 
+def interpreter(config: BackendConfig) -> str:
+    """The backend's Python as a child is started. Links stay: a venv's interpreter is a link whose place selects its
+    site-packages. So does `link/..`, which the operating system does not take as text; the check of a bundle reads the
+    same folder."""
+    return str(Path(config.python_executable).absolute())
+
+
 def _environment(config: BackendConfig, settings_dir: Path | None = None) -> dict[str, str]:
     if config.bundle or (config.restrict_env and os.environ.get('PATCHTRACE_CHILD_ENV') != 'inherit'):
         return build_child_env(os.environ, config, settings_dir, symbol_downloads=_is_online(config),
@@ -377,7 +384,7 @@ def _probe_backend(config: BackendConfig, cancel: threading.Event | None = None)
         '"available":u.find_spec("ghidriff") is not None}))'
     )
     with tempfile.TemporaryDirectory(prefix='patchtrace-probe-') as scratch:
-        result = run_process([os.path.abspath(config.python_executable), '-I', '-X', 'utf8', '-c', code],
+        result = run_process([interpreter(config), '-I', '-X', 'utf8', '-c', code],
                              cwd=Path(scratch), env=_environment(config),
                              cancel=cancel or threading.Event(), timeout_seconds=PYTHON_PROBE_TIMEOUT, log_limit=16384)
     if result.reason == 'cancelled':
@@ -634,8 +641,7 @@ def _ghidriff_argv(config: BackendConfig, older: Path, newer: Path, raw: Path,
 
     `local` (SPEC-53) routes the call through the PatchTrace launcher with symbols on and an empty server list.
     """
-    # Preserve a venv's executable symlink: resolving it selects the base interpreter's site-packages.
-    python = [os.path.abspath(config.python_executable), '-I', '-X', 'utf8']
+    python = [interpreter(config), '-I', '-X', 'utf8']
     args = [str(older), str(newer), '--output-path', str(_validated_ghidra_output_path(raw)),
             '--project-location', str(engine_project), '--gzfs-path', str(engine_gzfs), '--no-threaded']
     if config.force_identical_diff:
