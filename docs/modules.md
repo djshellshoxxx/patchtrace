@@ -42,7 +42,7 @@
   paths it is given, or by the Java that `JAVA_HOME` or `PATH` of its environment leads to. `check_configured_bundle`,
   `require_bundle_ok` (a `BackendConfig`) and `require_paths_ok` (plain paths, for capa) use it, and every start of a runtime goes through one of
   them: Compare, `compare`, `series create --run`, the decompile of a Unified run, Diagnose, `extract_side`, `self_check` and
-  `intel-tools run --capa-backend ghidra` (`capa.require_runtime`). `missing_runtime_text` names the bundle when no path is set.
+  `intel-tools run --capa-backend ghidra` (`capa.require_runtime`). `missing_runtime_text` names the bundle when no path outside it is set.
   `tests/test_security_child_launch_inventory.py` (`BUNDLE_CHECK`, `RUNTIME_CALLERS`) fails for a new launch site until it says who
   makes the check. `unified/pipeline.refusal_text`, `WorkerOutput.refused`: a damaged bundle skips only the decompile stage.
   `runtime-discovery.md`; `tests/test_runtime_discovery_bundle.py`, `tests/test_ui_bundle_setup.py`.

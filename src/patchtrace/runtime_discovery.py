@@ -100,9 +100,18 @@ def check_bundle(exe_dir: Path | None = None, environ: Mapping[str, str] | None 
     return BundleStatus(ref, report.problems, report.checked, report.bytes, ref.runtime_id)
 
 
+def _plain_form(path: str) -> str:
+    """An absolute Windows path without the prefix of the extended-length form, which names the same file."""
+    for prefix, plain in (('\\\\?\\UNC\\', '\\\\'), ('\\\\?\\', '')):
+        if path[:len(prefix)].upper() == prefix:
+            return plain + path[len(prefix):]
+    return path
+
+
 def _same_path(left: str, right: Path) -> bool:
     try:
-        return os.path.normcase(str(Path(left).resolve())) == os.path.normcase(str(right.resolve()))
+        old, new = (os.path.normcase(_plain_form(str(path.resolve()))) for path in (Path(left), right))
+        return old == new
     except (OSError, RuntimeError):
         return False
 
@@ -114,8 +123,8 @@ def _in_backend(path: str, environ: Mapping[str, str]) -> bool:
         return False
     try:
         for spell in (os.path.abspath, os.path.realpath):
-            root = os.path.normcase(spell(os.path.join(base, 'backend')))
-            if os.path.normcase(spell(path)).startswith(root + os.sep):
+            root, own = (os.path.normcase(_plain_form(spell(at))) for at in (os.path.join(base, 'backend'), path))
+            if own.startswith(root + os.sep):
                 return True
     except (OSError, ValueError):
         pass  # no usable path: nothing can be started from it
@@ -192,9 +201,12 @@ def bundle_config(config, environ: Mapping[str, str] | None = None, work_dir: Pa
     return dataclasses.replace(config, **kwargs)
 
 
-def missing_runtime_text(default: str) -> str:
-    """Why no runtime is configured: the bundle next to the executable that cannot be used, else ``default``.
-    Reads the manifest only."""
+def missing_runtime_text(config, default: str) -> str:
+    """Why ``config`` lacks a runtime path: the bundle next to the executable that cannot be used, else ``default``.
+    The bundle is not the reason when another path of ``config`` lies outside it: it is not used then. Reads the
+    manifest only."""
+    if not all(_in_backend(path, os.environ) for path in _runtime_paths(config)):
+        return default
     try:
         find_bundled_runtime()
     except BundleError as exc:
@@ -236,8 +248,9 @@ def check_configured_bundle(config, cancel=None) -> BundleStatus | None:
         code, _, problem = error.removesuffix(f' - {EXTRACT_AGAIN}').partition(': ')
         return BundleStatus(None, (BundleProblem(code, problem),))
     if getattr(config, 'bundle', False):
-        try:  # config.ghidra_dir is <exe dir>/backend/payload/ghidra, as written: a link can lead to another bundle
-            exe_dir = Path(os.path.abspath(config.ghidra_dir)).parents[2]
+        try:  # config.ghidra_dir is <exe dir>/backend/payload/ghidra, as written: a link can lead to another bundle,
+            # and `link/..` in the exe dir to the folder that the operating system takes, not the text
+            exe_dir = Path(config.ghidra_dir).absolute().parents[2]
         except (OSError, RuntimeError, IndexError):
             return _NO_BUNDLE
         return check_bundle(exe_dir, cancel=cancel) or _NO_BUNDLE

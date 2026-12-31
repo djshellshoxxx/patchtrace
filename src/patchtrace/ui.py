@@ -2715,8 +2715,8 @@ class MainWindow(QMainWindow):
             self.setup()
             config = self.backend_config()
         if not str(config.python_executable) or not str(config.ghidra_dir):
-            self.show_error(missing_runtime_text('Configure the external Python executable and Ghidra directory in '
-                                                 'Setup.'))
+            self.show_error(missing_runtime_text(
+                config, 'Configure the external Python executable and Ghidra directory in Setup.'))
             return
         if not may_replace(self):
             return
