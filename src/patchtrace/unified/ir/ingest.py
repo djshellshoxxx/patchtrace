@@ -61,7 +61,7 @@ from .records import (
     parse_header,
     parse_json_line,
 )
-from .switches import End, Lead, Read, Switch, Tables, Work, switches, trimmed
+from .switches import End, Lead, Read, Switch, Tables, TooMuch, Work, switches, trimmed
 
 FLUSH_EVERY = 500
 MAX_WARNINGS = 64
@@ -494,7 +494,7 @@ def ingest(jsonl: Path, expect: ExpectedSide, limits: UnifiedLimits = DEFAULT_LI
         if footer is None:
             raise fail('no-footer')
         _check_footer(footer, tables)
-        return _finish(connection, db_path, header, expect, tables, limits, footer, created_utc)
+        return _finish(connection, db_path, header, expect, tables, limits, budget, footer, created_utc)
     except BaseException:
         connection.close()
         _discard(out_dir)   # cancel, timeout, hostile input or a cap: no half-written sidecar stays in the directory
@@ -522,11 +522,14 @@ def _check_footer(footer, tables: _Tables) -> None:
 
 
 def _settled_tables(tables: _Tables, known: Tables
-                    ) -> Iterator[tuple[int, int, list[tuple[int, int | None]]]]:
+                    ) -> Iterator[tuple[int, int, list[tuple[int, int | None]] | None]]:
     """(fid, block, `settle` for each of its tables) of the switches whose tables end earlier, or are certain for
-    longer, now that the tables of all functions are known (03 s12.10)."""
+    longer, now that the tables of all functions are known (03 s12.10). None: that took too much work."""
     for fid, number, ends, alone in tables.table_ends:
-        settled = [known.settle(end, fid, alone) for end in ends]
+        try:
+            settled = [known.settle(end, fid, alone) for end in ends]
+        except TooMuch:
+            settled = None
         if settled != [(end.cases, end.sure) for end in ends]:
             yield fid, number, settled
 
@@ -612,12 +615,22 @@ def _parts(tables: _Tables, pe: PeView) -> Callable[[int, int], bool]:
     return parts
 
 
-def _store_switches(connection, tables: _Tables, pe: PeView) -> None:
+def _store_switches(connection, tables: _Tables, pe: PeView, budget: Budget) -> None:
     """What `bb.succ` says about jump tables and depends on the other functions (03 s12.10)."""
+    work = Work()
+    work.function = work.image
+
+    def spend(units: int) -> None:
+        budget.tick(units)
+        work.spend(units)
+
     labels = list(_known_labels(tables, pe))
     parts = _parts(tables, pe)
-    for *place, settled in _settled_tables(tables, Tables(tables.table_starts, parts)):
+    for *place, settled in _settled_tables(tables, Tables(tables.table_starts, parts, spend)):
         edges, found = _successors(connection, place)
+        if settled is None:
+            _store_tables(connection, place, edges, {'tables': [], 'sure': []})
+            continue
         cases, sure = [], []
         for table, (length, count) in zip(found['tables'], settled, strict=False):
             cases.append(trimmed(table[:length]))
@@ -630,20 +643,25 @@ def _store_switches(connection, tables: _Tables, pe: PeView) -> None:
     # That labels begin somewhere is no proof that a table of another jump ends there, but it ends other
     # labels.
     starts = {(end.start, fid, end.form) for fid, _number, items in labels for end, table in items if table}
-    known = Tables(tables.table_starts | starts, parts)
+    known = Tables(tables.table_starts | starts, parts, spend)
     for *place, items in labels:
-        kept = [trimmed(table[:known.settle(end, place[0], False)[0]]) for end, table in items]
         # An empty one stands for labels that are not known. One that is empty now held those of another
         # function.
-        if kept := [table for table, (_end, whole) in zip(kept, items, strict=True) if table or not whole]:
+        try:
+            kept = [trimmed(table[:known.settle(end, place[0], False)[0]]) for end, table in items]
+            kept = [table for table, (_end, whole) in zip(kept, items, strict=True) if table or not whole]
+        except TooMuch:
+            kept = [[]]
+        if kept:
             edges, found = _successors(connection, place)
             _store_tables(connection, place, edges, {**found, 'labels': kept})
+    tables.table_work.exceeded |= work.exceeded
 
 
 def _finish(connection, db_path: Path, header, expect: ExpectedSide, tables: _Tables, limits: UnifiedLimits,
-            footer, created_utc: str | None) -> IrBuildResult:
+            budget: Budget, footer, created_utc: str | None) -> IrBuildResult:
     tables.flush()
-    _store_switches(connection, tables, expect.pe)
+    _store_switches(connection, tables, expect.pe, budget)
     resolved = []
     for fid, site, target, key, kind in tables.calls:
         callee = tables.rva_to_fid.get(target) if target is not None else None

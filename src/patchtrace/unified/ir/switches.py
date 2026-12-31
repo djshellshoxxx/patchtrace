@@ -42,6 +42,7 @@ MAX_ENTRIES = 4096  # of one table; a longer one counts as not read
 MAX_WORK = 1 << 18
 MAX_IMAGE_WORK = 1 << 23
 MAX_LEADS = 8  # entries of a table that are looked at to tell cases from an array of functions
+READERS = 8  # functions that are remembered for one place
 SIGHT = 256  # entries behind the last case that are looked at for another one when the code gives no number
 CHUNK = 256  # bytes read at once, and the longest step from one case to the next
 # The second one is a jump that Ghidra shows as a tail call.
@@ -1033,12 +1034,17 @@ def settle(end: End, starts: Sequence[int], alone: bool) -> tuple[int, int | Non
 
 class Tables:
     """The tables of an image that are compared for a jump: (start, function, form). `parts` tells whether two
-    functions can be parts of one that the compiler put in two places."""
+    functions can be parts of one that the compiler put in two places. Thousands of functions can read one
+    table, so the steps are counted."""
 
     def __init__(self, tables: Iterable[tuple[int, int, int]],
-                 parts: Callable[[int, int], bool] = lambda _one, _other: False):
-        self.tables, self.parts = sorted(tables), parts
-        self.starts = [start for start, _function, _form in self.tables]
+                 parts: Callable[[int, int], bool] = lambda _one, _other: False,
+                 spend: Callable[[int], None] = lambda _units: None):
+        readers: dict[tuple[int, int], list[int]] = {}
+        for start, function, form in sorted(tables):
+            remember(readers.setdefault((start, form), []), function)
+        self.tables = [(start, form, functions) for (start, form), functions in readers.items()]
+        self.starts, self.parts, self.spend = [start for start, _form, _functions in self.tables], parts, spend
 
     def settle(self, end: End, function: int, alone: bool) -> tuple[int, int | None]:
         """`settle` for a table of a function. The function itself has looked at its other tables. A table of another
@@ -1047,14 +1053,27 @@ class Tables:
         is kept, but it is not certain."""
         low = bisect_right(self.starts, end.start)
         high = bisect_right(self.starts, end.start + end.cases * (end.step or end.width))
-        others = [item for item in self.tables[low:high] if item[1] != function]
-        apart = [start for start, _function, form in others if form != end.form or form in (OFFSETS, BYTES)]
-        strange = [start for start, other, _form in others if not self.parts(function, other)]
+        others, apart, strange = [], [], []
+        self.spend(1)
+        for start, form, functions in self.tables[low:high]:
+            self.spend(len(functions))
+            readers = [other for other in functions if other != function]
+            if readers:
+                others.append(start)
+                apart += [start] * (form != end.form or form in (OFFSETS, BYTES))
+                strange += [start] * (not all(self.parts(function, other) for other in readers))
         step, own = end.step or end.width, end.own
         if len(strange) < len(others):
             own = max(own, min(end.cases, room(strange, end.start, end.width, step)))
         own = min(own, room(apart, end.start, end.width, step))
-        return settle(end._replace(own=own), [start for start, _function, _form in others], alone)
+        return settle(end._replace(own=own), others, alone)
+
+
+def remember(functions: list[int], function: int) -> None:
+    """Add one that names a place. When there are many, a few tell what has to be known: whether there is another one
+    than the function in question, and whether one of them is no part of it."""
+    if len(functions) < READERS and function not in functions:
+        functions.append(function)
 
 
 def cover(entries: Sequence[int | None], needed: set[int]) -> int:
