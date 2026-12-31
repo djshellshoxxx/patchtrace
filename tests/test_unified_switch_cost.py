@@ -61,7 +61,7 @@ def read_all(code: Code) -> tuple[list[switches.Switch], float, switches.Work]:
     found = switches.switches(
         record,
         rvas,
-        lambda rva, count: data[rva - DATA :][:count] if rva >= DATA else b'',
+        lambda rva, count: data[rva - DATA : rva - DATA + count] if rva >= DATA else b'',  # `[a:][:n]` copies the rest
         BASE,
         lambda rva: rva >= TEXT,
         lambda rva: TEXT <= rva < DATA,
