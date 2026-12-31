@@ -45,7 +45,7 @@ class _Uncovered(NamedTuple):
     # (offset in the function, target RVA) of the calls and jumps out of it. None: the bytes may use another
     # outside address, or ingest did not look.
     calls: tuple[tuple[int, int], ...] | None = None
-    spans: tuple[tuple[int, int], ...] = ()     # (offset in the function, its end), kept for a jump table
+    spans: tuple[tuple[int, int], ...] = ()     # (offset in the function, its end), kept for tables, labels
 
 
 def _pairs(value: object) -> bool:
@@ -71,7 +71,7 @@ def _uncovered(text: str | None) -> _Uncovered:
 
 def uncovered_spans(text: str | None) -> tuple[tuple[int, int], ...]:
     """(offset from the function entry, its end) of the .pdata bytes that the body of a function with a jump
-    table leaves out."""
+    table or with labels (03 s12.10) leaves out."""
     return _uncovered(text).spans
 
 

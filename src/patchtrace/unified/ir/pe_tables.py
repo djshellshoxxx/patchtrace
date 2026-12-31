@@ -88,8 +88,8 @@ class Uncovered:
     `imports` is the digest of the imports whose slots the bytes refer to, None when they refer to none that
     is known. `at` is the digest of where in the function the bytes lie. `calls` are the (offset from the
     function entry, target RVA) of the direct calls and jumps out of the function, None when the bytes may use
-    another address outside it. `spans` are the (offset from the function entry, its end) of the bytes in a
-    function with a jump table, whose cases can lead there: None in another one, or for too many."""
+    another address outside it. `spans` are the (offset from the function entry, its end) of the bytes, None
+    for too many: the cases of a jump table can lead there."""
     size: int
     digest: str | None      # None: the bytes could not be read
     raw: str | None = None
@@ -224,6 +224,7 @@ class PeTables:
     _slots: Mapping[int, str] | None = field(default=None, init=False, repr=False)
     _starts: list[int] = field(default_factory=list, init=False, repr=False)
     _spans: dict[int, list[tuple[int, int]]] = field(default_factory=dict, init=False, repr=False)
+    _parts: list[tuple[int, int, int]] | None = field(default=None, init=False, repr=False)
 
     def __post_init__(self) -> None:
         self.sections = tuple(sorted(self.sections, key=lambda section: section.start))
@@ -248,6 +249,14 @@ class PeTables:
             self._spans[entry] = spans
         place = bisect_right(spans, rva, key=itemgetter(0)) - 1
         return place >= 0 and rva < spans[place][1]
+
+    def function_at(self, rva: int) -> int | None:
+        """The entry of the function whose .pdata range holds `rva`, a chained part of it included."""
+        if self._parts is None:
+            self._parts = sorted((begin, end, primary.begin) for primary in self.primaries.values()
+                                 for begin, end in ((primary.begin, primary.end), *primary.chunks))
+        place = bisect_right(self._parts, rva, key=itemgetter(0)) - 1
+        return self._parts[place][2] if place >= 0 and rva < self._parts[place][1] else None
 
     def reloc_in(self, low: int, high: int) -> bool:
         return _any_in(self.relocs, low, high)
@@ -328,7 +337,7 @@ class PeTables:
             return Uncovered(size, None) if size else None
         plain = raw.hexdigest()[:32]
         used, at = imports.hexdigest()[:32] if has_imports else None, places.hexdigest()[:32]
-        kept = spans if jump_targets and len(spans) <= MAX_OUTWARD_CALLS else None
+        kept = spans if len(spans) <= MAX_OUTWARD_CALLS else None
         if has_entries:
             return Uncovered(size, relative.hexdigest()[:32], plain, used, at, calls, kept)
         return Uncovered(size, plain, None, used, at, calls, kept)

@@ -16,7 +16,7 @@ from __future__ import annotations
 import struct
 from bisect import bisect_left, bisect_right
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from functools import cached_property
 from itertools import islice, takewhile
 from typing import NamedTuple
@@ -33,6 +33,7 @@ from .index_bound import (
     registers,
     scale,
 )
+from .labels import CODE, FOREIGN, MAYBE, OWN, label_runs
 from .records import FnRec, RawInsn, RawOp
 
 MAX_ENTRIES = 4096  # of one table; a longer one counts as not read
@@ -84,7 +85,10 @@ class Switch(NamedTuple):
     to which no case leads. `ends` has the evidence for the tables that were read, and `starts` the address and the
     form of each table.
     `leads`: for a jump without known targets that reads its target from a table, where the tables of the
-    function lead; None when that could not be told."""
+    function lead; None when that could not be told.
+    `labels`: these are no tables of the jump, but arrays that the function names and of which nothing tells
+    what reads them (`_Finder.labels`). An empty table then means that they are not known. `unsure` says for
+    each of them whether it counts only when an entry leads to code between the function and the next one."""
 
     ord: int
     tables: tuple[tuple[int | None, ...], ...]
@@ -92,6 +96,8 @@ class Switch(NamedTuple):
     leads: tuple[Lead, ...] | None = ()
     ends: tuple[End, ...] = ()
     starts: tuple[tuple[int, int], ...] = ()
+    labels: bool = False
+    unsure: tuple[bool, ...] = ()
 
 
 class TooMuch(Exception):
@@ -183,6 +189,14 @@ class _Cases(NamedTuple):
     whole: bool  # the limit of the entries was not reached
 
 
+class _Labels(NamedTuple):
+    start: int
+    form: int
+    rvas: list[int | None]  # empty: too many
+    own: int  # as in `End`
+    unsure: bool  # as in `Switch`
+
+
 def _jumps(record: FnRec, rvas: Sequence[int]) -> Iterator[_Jump]:
     """The computed jumps at the end of a block, except those through an import slot."""
     outward: dict[int, set[int]] = {}
@@ -218,9 +232,11 @@ class _Finder:
         is_code: Callable[[int], bool],
         own: Callable[[int], bool],
         work: Work,
+        function_at: Callable[[int], int | None] = lambda _rva: None,
     ):
         self.record, self.read, self.image_base = record, read, image_base
         self.in_section, self.is_code, self.own, self.work = in_section, is_code, own, work
+        self.function_at, self.home = function_at, function_at(record.rva)
         self.walk = Walk(record, work.spend)
         self.known: dict[tuple, _Table] = {}
         self.read_cases: dict[tuple, _Cases] = {}
@@ -236,6 +252,7 @@ class _Finder:
         self.closed: set[int] = set()  # where an array of the function ends
         self.fronts: dict[tuple, int] = {}  # (kind, step, address) -> the entry that `in_front` finds from there
         self.selected_from: dict[int, list[int]] = {}
+        self.taken: set[int] = set()  # where the addresses of `labels` stand
 
     @cached_property
     def first(self) -> list[tuple[int, int, int]]:
@@ -814,6 +831,79 @@ class _Finder:
         rva = self.entry(array, place)
         return rva in jump.targets or self.inside(rva)
 
+    def kind(self, rva: int) -> str | None:
+        """What an address is for `labels`. By the `.pdata`, too: the extractor can make a function of a
+        block."""
+        if not self.is_code(rva):
+            return None
+        function = self.function_at(rva)
+        if self.inside(rva) or function is not None and rva != function == self.home:
+            return OWN
+        if function is None:
+            return MAYBE if self.home is None and rva > self.record.rva else CODE
+        return CODE if function == rva else FOREIGN
+
+    def labels(self, starts: Collection[int], loose: bool) -> list[_Labels]:
+        """The arrays behind the `starts` with a label that is compared for no jump. `loose`: a jump of the
+        function can read more entries than those that lead into it."""
+        compared, out = self.stored.get((ADDRESSES, 0), ()), []
+        for run in label_runs(starts, self.read, self.image_base, self.kind, self.work.spend):
+            self.taken.update(item.at for item in run.addresses)
+            if run.left(compared, loose):
+                rvas, own = ([], 0) if run.cut else run.table(compared)
+                out.append(_Labels(run.addresses[0].at, ADDRESSES, rvas, own, run.unsure and not run.cut))
+        return out
+
+    @cached_property
+    def stored(self) -> dict[tuple[int, int], set[int]]:
+        """Kind -> the addresses of all entries in the tables of known jumps, those of other code too."""
+        out: dict[tuple[int, int], set[int]] = {}
+        for (array, _targets, _count), found in self.read_cases.items():
+            places = range(array.start, array.start + len(found.rvas) * array.step, array.step)
+            out.setdefault(array.kind, set()).update(places)
+        return out
+
+    def short_labels(self) -> Iterator[_Labels]:
+        """`labels` for tables with 4 bytes for each entry. One of the first entries has to lead into the
+        function: a number can look like an offset or an RVA, too. What stands behind the entries of a known
+        jump counts only when the code does not say how many there are, because offsets from another table
+        lead anywhere."""
+        inside = OWN, MAYBE
+        uncounted = {array.start for array, _targets, count in self.read_cases if count is None}
+        limits = sorted({*self.named, *self.starts})
+        for start, form, _rva in self.first:
+            if form == ADDRESSES or start not in self.named or start in self.taken:
+                continue
+            if start in self.kinds and start not in uncounted:
+                continue
+            if not any(self.kind(rva) in inside for rva in self.begin(start, form, 0)):
+                continue
+            compared = self.stored.get((form, start if form == OFFSETS else 0), ())
+            entries = islice(self.entries(start, form), room(limits, start, WIDTHS[form], WIDTHS[form]))
+            found = list(takewhile(self.is_code, entries))
+            places = range(start, start + len(found) * WIDTHS[form], WIDTHS[form])
+            rvas = [None if place in compared else rva for place, rva in zip(places, found, strict=True)]
+            if any(rva is not None for rva in rvas):
+                own = max((place + 1 for place, rva in enumerate(found) if self.kind(rva) == OWN), default=0)
+                cut = len(rvas) > MAX_ENTRIES
+                yield _Labels(start, form, [] if cut else rvas, own, not own and not cut)
+
+    def numbered(self, jump: _Jump) -> Iterator[_Labels]:
+        """The entries that a jump without known targets can read, as far as the code tells the table and the
+        number, and no other jump has them. Addresses are looked at in any case."""
+        use = self.use(jump)
+        for array in use.arrays if use.count is not None else ():
+            compared = self.stored.get(array.kind, ())
+            end = array.start + min(use.count, MAX_ENTRIES + 1) * array.step
+            places = range(array.start, end, array.step)
+            if array.kind[0] == ADDRESSES or not any(place in compared for place in places):
+                continue  # `leads` has told already that it is a table of functions
+            rvas = [None if place in compared else self.entry(array, place) for place in places]
+            rvas = [rva if rva is not None and self.is_code(rva) else None for rva in rvas]
+            if any(rva is not None for rva in rvas):
+                own = max((place + 1 for place, rva in enumerate(rvas) if self.inside(rva)), default=0)
+                yield _Labels(array.start, array.kind[0], [] if len(rvas) > MAX_ENTRIES else rvas, own, False)
+
     def inside(self, rva: int | None) -> bool:
         """Whether an entry leads into the function, but not to its beginning."""
         return rva is not None and rva != self.record.rva and self.own(rva)
@@ -966,36 +1056,86 @@ def switches(
     is_code: Callable[[int], bool],
     own: Callable[[int], bool] = lambda _rva: False,
     work: Work | None = None,
+    *,
+    function_at: Callable[[int], int | None] = lambda _rva: None,
+    hidden: bool = False,
+    near: Collection[int] = (),
 ) -> list[Switch]:
     """The computed jumps of a function that can go to more than one place. `rvas` are those of its
     instructions, `own` tells whether an address belongs to the function. A jump without any known target is
     listed when it reads its target from a table and a table of the function leads to code; all others are
-    indirect tail calls. One known target can be that of a single case, whose number Ghidra knew."""
+    indirect tail calls. One known target can be that of a single case, whose number Ghidra knew.
+
+    The last item can be that of `Switch.labels`, at the first block. `function_at` gives the entry of the
+    `.pdata` function that contains an address. `hidden`: the extractor left out code of this function, so a
+    jump can be missing. `near`: the addresses behind which labels are looked for when there is no jump at
+    all."""
     if sum(block.n_insn for block in record.blocks) != len(record.insns):
         return []  # ingest refuses such a record by name
     jumps = list(_jumps(record, rvas))
-    if not jumps:
+    whole = function_at(record.rva) == record.rva and not hidden  # the function has no other code
+    if not record.blocks or whole and not (jumps or near):
         return []
     work = work or Work()
     work.function = MAX_WORK
-    finder = _Finder(record, read, image_base, in_section, is_code, own, work)
+    finder = _Finder(record, read, image_base, in_section, is_code, own, work, function_at)
+    hidden = hidden or finder.home not in (None, record.rva)  # a block of another function
+    counted = False
     try:
-        found, used = _recovered(finder, [jump for jump in jumps if jump.targets])
+        found, used, counted = _recovered(finder, [jump for jump in jumps if jump.targets])
     except TooMuch:
         found, used = [Switch(jump.ord, ()) for jump in jumps if len(jump.targets) > 1], set()
     known = {item.ord for item in found}
     unknown = [jump for jump in jumps if jump.ord not in known]
+    if jumps and counted and not unknown and not hidden:
+        return found  # no jump can read any other entry
     try:
         reading = [jump for jump in unknown if finder.reads_table(jump) and not finder.covered(jump)]
         leads = finder.leads(used, reading) if reading else ()
     except TooMuch:
         reading, leads = unknown, None
-    return found + [Switch(jump.ord, (), (), leads) for jump in reading if leads != ()]
+    found += [Switch(jump.ord, (), (), leads) for jump in reading if leads != ()]
+    try:
+        if jumps or hidden:
+            loose = hidden or not counted or bool(reading)
+            labels = finder.labels({start for start, _form, _rva in finder.first}, loose)
+            labels += finder.short_labels()
+            labels += [item for jump in reading for item in finder.numbered(jump)]
+        else:
+            labels = finder.labels(near, False)
+            if finder.home is None:  # nothing says that the function has no more code
+                labels += finder.short_labels()
+        work.spend(sum(len(item.rvas) for item in labels))
+    except TooMuch:
+        if found:
+            return [Switch(found[0].ord, ()), *found[1:]]  # one unknown jump says it for the function
+        labels = [_Labels(0, ADDRESSES, [], 0, False)]
+    return found + _labels(record, labels)
 
 
-def _recovered(finder: _Finder, jumps: list[_Jump]) -> tuple[list[Switch], set[int]]:
-    """The jumps with known targets, and the addresses of the tables that they use. One with a single target is
-    left out unless it has a table that leads into the function."""
+def _labels(record: FnRec, labels: list[_Labels]) -> list[Switch]:
+    if not labels:
+        return []
+    ordinal = {block.rva: number for number, block in enumerate(record.blocks)}
+    tables = tuple(_places(ordinal, item.rvas) for item in labels)
+    ends = tuple(
+        End(item.start, width, len(item.rvas), 0, MAX_ENTRIES + 1, 0, 0, item.own, item.form)
+        for item in labels
+        for width in ((*WIDTHS, 1)[item.form],)
+    )
+    starts = {(item.start, item.form) for item in labels if item.rvas}
+    unsure = tuple(item.unsure for item in labels)
+    return [Switch(0, tables, (0,) * len(tables), (), ends, tuple(sorted(starts)), True, unsure)]
+
+
+def _places(ordinal: dict[int, int], table: Iterable[int | None]) -> tuple[int | None, ...]:
+    return tuple(None if rva is None else ordinal.get(rva, -rva) for rva in table)
+
+
+def _recovered(finder: _Finder, jumps: list[_Jump]) -> tuple[list[Switch], set[int], bool]:
+    """The jumps with known targets, the addresses of the tables that they use, and whether the code gives the
+    number of cases for each of them. One with a single target is left out unless it has a table that leads
+    into the function."""
     ordinal = {block.rva: number for number, block in enumerate(finder.record.blocks)}
     uses = {jump.ord: finder.use(jump) for jump in jumps}
     jumps = [jump for jump in jumps if len(jump.targets) > 1 or finder.is_switch(uses[jump.ord])]
@@ -1009,13 +1149,11 @@ def _recovered(finder: _Finder, jumps: list[_Jump]) -> tuple[list[Switch], set[i
         found[jump.ord] = finder.cases(jump, uses[jump.ord])
     out = []
     for number, (cases, ends) in sorted(found.items()):
-        places = tuple(
-            tuple(None if rva is None else ordinal.get(rva, -rva) for rva in table) for table in cases
-        )
+        places = tuple(_places(ordinal, table) for table in cases)
         use, sure = uses[number], [end.sure for end in ends]
         starts = {(end.start, end.form) for end in ends}
         if use.selector is not None and ends:
             starts.add((use.tables[0].start, RVAS))
         sure += [0] * (len(places) - len(sure))
         out.append(Switch(number, places, tuple(sure), (), tuple(ends), tuple(sorted(starts))))
-    return out, set(finder.starts)
+    return out, set(finder.starts), all(uses[number].count is not None for number in found)
