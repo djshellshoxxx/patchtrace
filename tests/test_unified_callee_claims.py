@@ -12,6 +12,7 @@ from patchtrace.unified.contracts import Atom, Support, ladder_ref
 from patchtrace.unified.facts.channels import loose_pairs
 from patchtrace.unified.facts.datamap import UNMAPPED, TargetMap
 from patchtrace.unified.fusion.arbiter import Decided
+from patchtrace.unified.limits import Budget
 
 OLD = {'callee': 0x1200, 'second': 0x1240, 'jump': 0x1300, 'g': 0x3000}
 NEW = {'callee': 0x1280, 'second': 0x12c0, 'jump': 0x1340, 'g': 0x3000}
@@ -257,7 +258,7 @@ def test_nor_do_direct_callers_hide_what_the_callers_of_a_jump_say(tmp_path, jum
 
 @pytest.mark.parametrize('moved', [0x40, 0x100])
 @pytest.mark.parametrize('calls', ['AA', 'AAAAb', 'AAAab'])
-def test_a_jump_that_was_changed_has_one_vote_and_not_one_for_each_caller(tmp_path, calls, moved):
+def test_the_callers_of_a_changed_jump_do_not_prove_that_it_stayed(tmp_path, calls, moved):
     """The jump that led to `a` leads to `b` now, and nobody touched its callers. All code moved, so its bytes do not
     show that. If the callers voted, they would prove that `a` became `b`, and nothing had changed."""
     old, new = table(calls, 'abc', jumps={'a': 'a'}), table(calls, 'abc', jumps={'a': 'b'}, moved=moved)
@@ -266,16 +267,59 @@ def test_a_jump_that_was_changed_has_one_vote_and_not_one_for_each_caller(tmp_pa
     assert not any(classes for _c4, _proven, classes in said_of(tmp_path, old, same, also=['ja']))
 
 
+@pytest.mark.parametrize('calls,jumps,after', [
+    ('AD', {'a': 'a', 'd': 'A'}, {'a': 'b', 'd': 'A'}), ('AEE', {'a': 'a', 'd': 'A', 'e': 'D'}, {'a': 'b', 'd': 'A', 'e': 'D'}),
+    ('AD', {'a': 'a', 'd': 'a'}, {'a': 'b'})], ids=['two-jumps', 'three-jumps', 'one-jump-now'])
+def test_nor_do_the_callers_of_other_jumps_that_lead_there(tmp_path, calls, jumps, after):
+    """Only the jump that led to `a` was changed, and it leads to `b` now. It is called directly and through another jump, or
+    two jumps to `a` have become this one. All that nobody touched would agree that `a` became `b`."""
+    old = table(calls, 'ab', jumps=jumps)
+    new = table(calls if after.keys() == jumps.keys() else 'AA', 'ab', jumps=after, moved=0x100)
+    assert said_of(tmp_path, old, new, also=[f'j{name}' for name in after]) == [UNKNOWN] * (len(calls) + len(after))
+
+
+def test_the_row_of_a_changed_jump_is_not_proven_by_its_only_caller(tmp_path):
+    """The jump that led to `a` leads to `b` now, and only `u0` calls it. `u1` went from `a` to `b` as well, and `u2` still
+    calls `a`: one against one."""
+    old, new = table('Aaa', 'ab', jumps={'a': 'a'}), table('Aba', 'ab', jumps={'a': 'b'}, moved=0x100)
+    assert said_of(tmp_path, old, new, also=['ja']) == [UNKNOWN] * 4
+
+
+def test_functions_are_not_proven_by_the_jumps_that_they_call(tmp_path):
+    """`u0` and `u1` called two jumps to `a` and call two jumps to `b` now. `u2` still calls `a`."""
+    jumps = {'a': 'a', 'd': 'a', 'b': 'b', 'e': 'b'}
+    old, new = table(['AD', 'AD', 'a'], 'ab', jumps=jumps), table(['BE', 'BE', 'a'], 'ab', jumps=jumps, moved=0x100)
+    assert said_of(tmp_path, old, new) == [UNKNOWN] * 3
+
+
+def test_the_jump_of_a_changed_call_does_not_speak_against_the_other_call_of_its_function(tmp_path):
+    """One function calls `a` in both builds, directly, and went from the jump to `a` to the jump to `b`."""
+    old, new = (table([calls], 'ab', jumps={'a': 'a', 'b': 'b'}) for calls in ('aA', 'aB'))
+    assert said_of(tmp_path, old, new) == [OTHER]
+
+
+def test_every_caller_behind_a_jump_is_counted_as_work(tmp_path):
+    used = []
+    for name in 'aA':
+        budget, image = Budget(), table(name * 12, 'a', jumps={'a': 'a'})
+        pairs = [(fn['rva'], fn['rva']) for fn in image if fn['name'][0] == 'u']
+        folder = tmp_path / f'calls-{name.isupper()}'
+        folder.mkdir()
+        TargetMap(*build_pair(folder, image, image), pairs, budget=budget)
+        used.append(budget.used)
+    assert used[1] - used[0] >= 12
+
+
 def test_a_function_that_calls_directly_and_through_a_jump_contradicts_once(tmp_path):
-    """`u0` and the jump went from `b` to `a`. With the other caller of the jump that makes three against the five that
-    call `a` in both builds, or against the four others when one of these is judged."""
-    old = table(['bB', 'B', *'aaaaa'], 'ab', jumps={'b': 'b'})
-    assert said_of(tmp_path, old, table(['aB', 'B', *'aaaaa'], 'ab', jumps={'b': 'a'}))[2:] == [KEPT] * 5
+    """`u0` and the jump went from `b` to `a`. With the other caller of the jump that makes two against the four that
+    call `a` in both builds, or against the three others when one of these is judged."""
+    old = table(['bB', 'B', *'aaaa'], 'ab', jumps={'b': 'b'})
+    assert said_of(tmp_path, old, table(['aB', 'B', *'aaaa'], 'ab', jumps={'b': 'a'}))[2:] == [KEPT] * 4
 
 
-def test_jumps_that_only_unproven_look_alikes_call_have_no_vote(tmp_path):
+def test_jumps_that_only_unproven_look_alikes_call_prove_nothing(tmp_path):
     """`f` calls `y` and `z` instead of `v` and `w`. The ladder pairs these from that call, and all that they call are two
-    jumps each, which lead to `a` before and to `b` now. If the jumps voted, `a` would have become `b` and `f` be unchanged."""
+    jumps each, which lead to `a` before and to `b` now. If these said something, `a` would have become `b` and `f` be unchanged."""
     def image(moved, *calls):
         at = {name: 0x1100 + moved + 0x40 * i for i, name in enumerate('vyzwpqrsab')}
         leads = {'p': 'a', 'q': 'a', 'r': 'b', 's': 'b'}
@@ -295,14 +339,14 @@ def test_jumps_that_only_unproven_look_alikes_call_have_no_vote(tmp_path):
     assert [targets.function_state(*pair, f) for pair in (first, second)] == [UNMAPPED] * 2
 
 
-def test_a_jump_to_the_same_address_is_one_caller_that_may_be_wrong(tmp_path):
+def test_a_jump_to_the_same_address_may_have_been_changed(tmp_path):
     """`a` was dropped, so `b` stands where it stood, and the jump that led to `a` leads there. One function called `b` and
     still does. The callers of the jump, however many, do not outvote it."""
     old, new = table('AAAb', 'ab', jumps={'a': 'a'}), table('AAAb', 'b', jumps={'a': 'b'})
     assert said_of(tmp_path, old, new)[:3] == [UNKNOWN] * 3
 
 
-def test_a_function_and_the_jump_that_it_alone_calls_are_one_voter(tmp_path):
+def test_a_function_does_not_prove_itself_by_a_jump(tmp_path):
     """One function called `a`, directly and through a jump, and calls `b` in both ways now. It cannot prove itself."""
     old, new = (table([name + name.upper()], 'abc', jumps={'a': 'a', 'b': 'b'}, moved=moved)
                 for name, moved in (('a', 0), ('b', 0x100)))

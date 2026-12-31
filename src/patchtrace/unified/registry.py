@@ -214,8 +214,9 @@ PASSES: tuple[PassSpec, ...] = (
 # that it reaches. Version 5 compared its distance with the byte count: a jump to a block behind padding was
 # unknown, which kept wrappers of different imports from being proven and hid a call that was switched between
 # them, and a call of another function between the blocks could count as a jump into itself.
-# Still datamap 6 (2026-12-31, before any release had it): a jump thunk without a row votes for what it leads to, once,
-# and a third function is one that nothing tells apart from the look-alike that it stands for.
+# Still datamap 6 (2026-12-31, before any release had it): functions that call through a jump thunk without a row
+# contradict that the function at the end of it stayed where it was, but confirm nothing, and a third function is one
+# that nothing tells apart from the look-alike that it stands for.
 CHANNEL_VERSIONS: tuple[tuple[str, int], ...] = (
     ('C0', 1), ('C1', 2), ('C2', 5), ('C3', 1), ('C4', 3), ('C4n', 1), ('C5', 2), ('C5t', 1), ('C6', 1),
     ('C8', 1),

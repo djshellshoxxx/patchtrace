@@ -23,7 +23,7 @@
 - Which function a call reaches (C4, `facts/irchannels.py`): `SAME`, `NAMED`, `ROW`, `LOOK_ALIKE`, `OTHER`, the surest answer first.
   A callee that nobody knows is left open and claims no change. `TargetMap.names_tell_apart` and `refer_to_the_same` read what
   look-alike wrappers refer to, `unpaired_look_alikes` and `undecided` say that nothing decides, and `has_row` knows a matched row
-  that maps nothing. A jump thunk without a row has one vote for what it leads to, and the functions that call it only contradict
+  that maps nothing. The functions that reach another one only through jump thunks without a row contradict and never confirm
   (`_add_votes_of_jumps`, `_called_elsewhere`). `channels.loose_pairs` lists the rows that map nothing with the one pair they rest on.
   `05-fusion-and-noise.md` s7, "Calls", "Open callees" and "Names decide"; `tests/test_unified_named_callees.py`,
   `tests/test_unified_callee_claims.py`, `tests/test_unified_call_deltas.py`.
