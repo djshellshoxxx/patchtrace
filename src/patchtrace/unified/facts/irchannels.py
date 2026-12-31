@@ -120,10 +120,10 @@ def _relation(a: CallTarget, b: CallTarget, targets: TargetMap, voter: Voter | N
         return OTHER
     # A row that rests on the judged call alone says nothing.
     paired = any(pair in loose and (voter is None or loose[pair] != voter) for pair in ends)
-    if not paired and not targets.unpaired_look_alikes(*ends[-1], voter) and not targets.undecided(a.value, b.value, voter):
-        return OTHER
     if targets.refer_to_the_same(*ends[-1]):
         return NAMED
+    if not (paired or targets.unpaired_look_alikes(*ends[-1], voter) or targets.undecided(a.value, b.value, voter)):
+        return OTHER
     return ROW if paired or any(targets.has_row(*pair, voter) for pair in ends) else LOOK_ALIKE
 
 

@@ -357,6 +357,7 @@ class TargetMap:
         self._referred: dict[tuple[str, int], frozenset] = {}
         self._between: dict[frozenset[Voter], Set[Voter]] = {}     # some of these pairs -> all their callers
         self._told: dict[int, _Told] = {}
+        self._beside: _Layout | None = None                     # how far the rows moved that no look-alike has
         self._derived = {} if identical else self._look_alikes(call_pairs or {})
         self._resting = {pair: anchor for pair, anchor in self._derived.items() if anchor is not None}
         self._use(_Votes(limits.l40_data_pairs, limits.l40_votes_kept))
@@ -387,6 +388,7 @@ class TargetMap:
         self._own_index: dict[Voter, dict[tuple, Counter[int]]] = {}
         self._others_cache: dict[tuple, bool] = {}
         self._open_cache: dict[tuple, bool] = {}
+        self._elsewhere: dict[tuple[str, int], int] = {}        # votes of a function for look-alikes elsewhere
         self._confirmed: tuple[list[tuple[int, int]], list[int], list[tuple[int, int]], list[int]] | None = None
         if everybody is not None:
             self._all = copy(self)
@@ -970,7 +972,7 @@ class TargetMap:
         return any(self.undecided(t, u, voter) for some_old, some_new in ((left, news), (olds, right))
                    for t in sorted(some_old) for u in sorted(some_new)) or any(
             self.undecided(t, u, voter) for t in sorted(olds - self.pair_old.keys())
-            for u in sorted(news & {t, *self._partners('o', 'fn', t)}))
+            for u in sorted(news & ({t} | self._partners('o', 'fn', t).keys())))
 
     def stands_for(self, t: int, u: int) -> list[Voter]:
         """The two functions, then what they jump to: a pure jump thunk stands for its target."""
@@ -978,14 +980,29 @@ class TargetMap:
 
     def unpaired_look_alikes(self, t: int, u: int, voter: Voter | None) -> bool:
         """The same masked code, no matched row holds either of them, and nothing says that one of them is a
-        third function: one with the same bytes that stands where it stood, or that the other callers call."""
+        third function: one with the same bytes that stands where it stood, or that the other callers call.
+        Neither does when u stands just where t went if it moved with a function beside it: then t may be u,
+        and the callers that say otherwise may be the ones that were changed."""
         if not self._same_h1(t, u) or self._rows(t, u):
             return False
+        return (self._moved_along(t, u) or self._meant(t, u, voter)
+                or not self._is_a_third('older', t, u, voter) and not self._is_a_third('newer', u, t, voter))
 
-        def meant(x: int, y: int) -> bool:
-            return (x != y or self._in_place(x)) and self._meant(x, y, voter)
-        return meant(t, u) or not (any(meant(t, y) for y in sorted({t, *self._partners('o', 'fn', t)} - {u}))
-                                   or any(meant(x, u) for x in sorted({u, *self._partners('n', 'fn', u)} - {t})))
+    def _is_a_third(self, side: str, rva: int, other: int, voter: Voter | None) -> bool:
+        """Whether rule 5(iv) maps the function at `rva` to another one than `other`: the one at its own address, or
+        the consensus of all callers. That is one function at most, so the votes need no walk for each caller."""
+        if rva != other and self._in_place(rva):
+            return self._meant(rva, rva, voter)
+        mate = None if voter in self._unsupported else self._consensus(side[0], 'fn', rva)
+        return (mate not in (None, rva, other)
+                and self._meant(*((rva, mate) if side == 'older' else (mate, rva)), None))
+
+    def _moved_along(self, t: int, u: int) -> bool:
+        """u stands as far behind t as one of the functions beside them moved."""
+        if self._beside is None:
+            self.budget.tick(len(self.pair_old))
+            self._beside = _Layout({pair for pair in self.pair_old.items() if pair not in self._derived})
+        return u - t in self._beside.beside((t, t), (u, u))
 
     def _same_h1(self, t: int, u: int) -> bool:
         fo, fn = self._function('older', t), self._function('newer', u)
@@ -1051,7 +1068,9 @@ class TargetMap:
                 seen.add(('data', a.target, b.target))
             elif a.kind == 'code' and a.target in old_rvas and b.target in new_rvas and \
                     a.target not in self.pair_old and b.target not in self.pair_new:
-                seen.add(('fn', a.target, b.target))        # rule 2: neither target is in a pair (A-30, p11)
+                # Rule 2: neither target is in a pair (A-30, p11). A call of a thunk is one of its target too.
+                seen.update(('fn', x, y) for x, y in self.stands_for(a.target, b.target)
+                            if x not in self.pair_old and y not in self.pair_new)
             elif a.kind == 'code' and calls is not None:
                 calls.setdefault((o, n), set()).add((a.target, b.target))
         return sorted(seen)
@@ -1460,12 +1479,18 @@ class TargetMap:
         there now."""
         for side in 'on':
             partners, own = self._partners(side, 'fn', rva), self._own_partners(voter, side, 'fn', rva)
-            others = {p: count - own.get(p, 0) for p, count in partners.items()}
-            elsewhere = sum(count for p, count in others.items()
-                            if p != rva and self._same_h1(*((rva, p) if side == 'o' else (p, rva))))
-            if elsewhere and elsewhere >= others.get(rva, 0):
+            if (side, rva) not in self._elsewhere:
+                self.budget.tick(1 + len(partners))
+                self._elsewhere[side, rva] = self._votes_elsewhere(side, rva, partners)
+            elsewhere = self._elsewhere[side, rva] - self._votes_elsewhere(side, rva, own)
+            if elsewhere and elsewhere >= partners.get(rva, 0) - own.get(rva, 0):
                 return True
         return False
+
+    def _votes_elsewhere(self, side: str, rva: int, partners: Mapping[int, int]) -> int:
+        """How many of these votes go to a look-alike at another address."""
+        return sum(count for p, count in partners.items()
+                   if p != rva and self._same_h1(*((rva, p) if side == 'o' else (p, rva))))
 
     # --- data targets -------------------------------------------------------------------------------------------------------
 
