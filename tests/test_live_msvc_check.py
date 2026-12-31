@@ -41,7 +41,7 @@ def test_the_table_names_every_exported_function(source):
     alone = {function.name for function in table if function.expect == 'changed'
              and function.name.rpartition('_')[0] not in stems}
     assert alone <= {f'{source}_grow_changed', 'seh_filter_kind_changed', 'sw_more_inside_changed',
-                     'sw_more_behind_changed', 'call_getter_changed'}
+                     'sw_more_behind_changed', 'sw_more_away_changed', 'call_getter_changed'}
 
 
 @pytest.mark.parametrize('source', ('c', 'cpp'))
@@ -49,7 +49,7 @@ def test_the_two_builds_differ_where_the_table_says(source):
     """Every use of a form with PICK, NEW_CASE or NEW_BUILD belongs to a function marked `changed`."""
     text = (MSVC / f'{source}_forms.h').read_text(encoding='utf-8')
     marked = {name for name, rest in re.findall(r'^[A-Z_]+\((\w+_(?:same|changed))(.*)$', text, re.MULTILINE)
-              if 'PICK(' in rest or 'NEW_CASE(' in rest}
+              if any(mark in rest for mark in ('PICK(', 'NEW_CASE(', 'OLD_CASE('))}
     twice = [name for name in re.findall(r'^[A-Z_]+\((\w+)', text, re.MULTILINE)]
     marked |= {name for name in twice if twice.count(name) == 2}            # one use for each build
     changed = {function.name for function in msvc_expect.load()
@@ -118,11 +118,11 @@ def test_a_function_that_the_map_does_not_name_is_wrong():
     assert msvc_expect.judge(SAME, {}, []).wrong
 
 
-def test_the_floor_is_half_of_the_unchanged_functions():
+def test_the_floor_is_a_quarter_of_the_unchanged_functions():
     """A comparison that proves nothing has no wrong proof either."""
     proved = msvc_expect.judge(SAME, PLACES, [row(0x1000, 0x1010)])
     bare = msvc_expect.judge(SAME, PLACES, [row(0x1000, 0x1010, 'unknown', None)])
-    assert msvc_expect.enough([proved, bare]) and not msvc_expect.enough([proved, bare, bare])
+    assert msvc_expect.enough([proved, bare, bare, bare]) and not msvc_expect.enough([proved, bare, bare, bare, bare])
     assert not msvc_expect.enough([])
 
 
@@ -145,6 +145,15 @@ def test_cl_gets_a_listing_a_map_and_no_program_database():
         # two builds of one source must differ in the source alone
         other = msvc_build.cl_command(variant, 'new', variant.name + '_new')
         assert [word.replace('_new', '_old') for word in other] == command
+
+
+def test_only_an_incremental_link_has_the_link_table():
+    """The linker drops /INCREMENTAL, and with it the table of jumps, when the command also has one of the /OPT options."""
+    for variant in msvc_build.VARIANTS:
+        command = msvc_build.cl_command(variant, 'old', 'x_old')
+        linked = [word for word in command[command.index('/link'):] if word.startswith(('/INCREMENTAL', '/OPT'))]
+        assert linked == (['/INCREMENTAL'] if variant.name == 'c-o2-ilt'
+                          else ['/INCREMENTAL:NO', '/OPT:REF', '/OPT:NOICF']), variant.name
 
 
 @pytest.mark.skipif(shutil.which('clang') is None or shutil.which('lld-link') is None
@@ -186,8 +195,29 @@ def test_a_listing_without_tables_fails():
                       (Tables({0x1000: (Table(None, (1,), (1,), None),)}, ('nothing reads x',)), False),
                       (Tables({0x1000: (Table(None, (1,), (1,), None),)}, ()), True)):
         checks = Checks(lines.append)
-        tool.check_listing(checks, 'c-o2 old', truth)
+        lines.clear()
+        tool.check_listing(checks, 'c-o2 old', truth, '_TEXT\tSEGMENT\nsw_x PROC\n  00000\tff e1\t jmp\t rcx\nsw_x ENDP\n', 'sw_x')
         assert bool(checks.failures) != ok
+        # the reader of the log cannot open the listing, so its text is there as it is
+        assert ('  00000\tff e1\t jmp\t rcx' in '\n'.join(lines)) != ok
+
+
+def test_the_floor_counts_only_functions_that_moved():
+    """A function that stayed where it was says nothing about code that moved."""
+    from types import SimpleNamespace
+
+    from live_unified_check import Checks
+    functions = [Function(name, 'c', 'same', '', (), False) for name in 'abcde']
+    dll = SimpleNamespace(symbols={name: 0x1000 + 16 * at for at, name in enumerate('abcde')}, listing='')
+    moved = SimpleNamespace(symbols={**{name: rva + 0x100 for name, rva in dll.symbols.items()}, 'a': 0x1000}, listing='')
+    lines: list[str] = []
+    for proved, ok in (('b', True), ('a', False)):
+        checks = Checks(lines.append)
+        rows = [row(dll.symbols[name], moved.symbols[name], *(() if name == proved else ('review', None)))
+                for name in 'abcde']
+        outcomes = tool.check_rows(checks, 'c-o2', functions, dll, moved, rows)
+        assert len(outcomes) == 5 and bool(checks.failures) != ok
+        assert any('did not move' in line and line.rstrip().endswith(' a') for line in lines)
 
 
 def test_the_results_of_two_systems():

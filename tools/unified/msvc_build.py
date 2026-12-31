@@ -53,12 +53,12 @@ VARIANTS = (
 
 def cl_command(variant: Variant, side: str, stem: str) -> list[str]:
     """One call of cl, which starts the linker from its own directory."""
-    linked = ('/INCREMENTAL',) if '/INCREMENTAL' in variant.link else ('/INCREMENTAL:NO', '/BREPRO', '/OPT:REF')
-    rest = tuple(option for option in variant.link if option != '/INCREMENTAL')
-    # Two functions with the same code stay two: an expectation belongs to one name.
+    # Two functions with the same code stay two: an expectation belongs to one name. The linker gives up /INCREMENTAL
+    # when it gets one of the /OPT options, and an incremental link folds nothing anyway.
+    linked = () if '/INCREMENTAL' in variant.link else ('/INCREMENTAL:NO', '/BREPRO', '/OPT:REF', '/OPT:NOICF')
     return ['cl', '/nologo', '/LD', '/MD', '/GS', *variant.cl, '/FAcs', f'/Fa{stem}.lst', f'/Fo{stem}.obj',
-            f'/Fe{stem}.dll', str(SOURCES / f'{variant.source}_{side}{SUFFIX[variant.source]}'),
-            '/link', f'/MAP:{stem}.map', *linked, '/OPT:NOICF', *rest]
+            f'/Fe{stem}.dll', str(SOURCES / f'{variant.source}_{side}{SUFFIX[variant.source]}'), 'kernel32.lib',
+            '/link', f'/MAP:{stem}.map', *linked, *variant.link]
 
 
 def run(command: Sequence[str], directory: Path) -> str:

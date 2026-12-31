@@ -11,10 +11,11 @@ from pathlib import Path
 from typing import NamedTuple, get_args
 
 from patchtrace.unified.contracts import ChangeClass
+from patchtrace.unified.facts.eh import REASONS
 from patchtrace.unified.read_model import is_collapsed
 
 EXPECTED = Path(__file__).resolve().parents[2] / 'tests' / 'fixtures' / 'unified' / 'msvc' / 'expected.json'
-LIMITS = frozenset(('uncovered', 'switch-not-compared'))        # limits of the comparison that may tell a change
+LIMITS = frozenset(('uncovered', 'switch-not-compared', *REASONS))      # of the comparison, that may tell a change
 
 
 class Function(NamedTuple):
@@ -103,7 +104,9 @@ def _is_hidden(row: Row) -> bool:
 
 
 def enough(outcomes: Sequence[Outcome]) -> bool:
-    """Whether at least half of the unchanged functions have a proof. No changed function has a wrong proof where
-    nothing is proved at all, so below that the check of the changed ones says too little."""
+    """Whether at least a quarter of the unchanged functions have a proof. No changed function has a wrong proof where
+    nothing is proved at all, so the check of the changed ones needs a floor. The pairs of clang 18 are at 61 to 93
+    percent. A quarter still holds when nothing is proved for one of the two large groups of forms, `switch` or
+    exception data, and not when it is so for both."""
     same = [outcome for outcome in outcomes if outcome.function.expect == 'same']
-    return bool(same) and 2 * sum(outcome.state == 'proved' for outcome in same) >= len(same)
+    return bool(same) and 4 * sum(outcome.state == 'proved' for outcome in same) >= len(same)

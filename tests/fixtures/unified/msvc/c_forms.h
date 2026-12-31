@@ -1,7 +1,7 @@
 /* C forms of the live check with cl.exe (tools/live_msvc_check.py): __try, switch and calls.
    Hand-written for this repository (MIT). It is compiled and analysed, never executed.
 
-   c_old.c and c_new.c include this file. PICK(old, new) and NEW_CASE mark every difference between the two builds.
+   c_old.c and c_new.c include this file. PICK(old, new), NEW_CASE and OLD_CASE mark every difference between the two builds.
    Each form has a function that is the same in both and one in which exactly one thing changed; expected.json lists
    them all. The numbers in the bodies only keep the two apart. */
 #define API __declspec(dllexport)
@@ -115,8 +115,10 @@ SEH_COOKIE(seh_cookie_changed, 0x52, _exception_code() == PICK(ACCESS_VIOLATION,
 
 #if NEW_BUILD
 #define NEW_CASE(number) case number:
+#define OLD_CASE(number)
 #else
 #define NEW_CASE(number)
+#define OLD_CASE(number) case number:
 #endif
 
 /* One table, every case with code of its own. Two cases trade their numbers. */
@@ -159,6 +161,8 @@ SW_DENSE(sw_dense_changed, 0x202, PICK(2, 3), PICK(3, 2))
 SW_MORE(sw_more_same, 0x211, NOTHING, NOTHING)
 SW_MORE(sw_more_inside_changed, 0x212, NEW_CASE(5), NOTHING)
 SW_MORE(sw_more_behind_changed, 0x213, NOTHING, NEW_CASE(11))
+/* The number that is there no longer also keeps the places of the tables behind it, when they lie in .rdata. */
+SW_MORE(sw_more_away_changed, 0x214, NOTHING, OLD_CASE(11))
 
 /* Some 60 values and five places: cl puts a table of bytes in front of the table of places. */
 #define SW_BYTES(name, number, moved_a, moved_b) \
@@ -379,6 +383,17 @@ CALL_TEXT(call_text_changed, 0x342, PICK("length is not checked", "length is now
 typedef int (*handler_t)(int);
 handler_t volatile g_handler = tail_a;
 API int call_pointer_same(int value) { return g_handler(value + 0x351) - 1; }
+
+/* Constants in front of the jump tables that lie in .rdata and behind them. A place in between counts as the same one
+   only when several functions show that both ends moved equally far. */
+#pragma section(".rdata$z", read)
+static const int g_first[4] = {3, 5, 7, 11};
+__declspec(allocate(".rdata$z")) static const int g_last[4] = {13, 17, 19, 23};
+#define DATA_READ(name, number) \
+    API int name(int key) { return g_first[key & 3] * number + g_last[key & 1]; }
+DATA_READ(data_first_same, 0x361)
+DATA_READ(data_second_same, 0x362)
+DATA_READ(data_third_same, 0x363)
 
 /* Every helper is there in both builds, whoever calls it. */
 API unsigned long c_keep_same(int value) {
