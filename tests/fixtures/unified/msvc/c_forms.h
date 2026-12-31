@@ -300,7 +300,8 @@ SW_TAIL(sw_tail_changed, 0x272, PICK(1, 2), PICK(2, 1))
 SW_TWO(sw_two_same, 0x281, 12, 13)
 SW_TWO(sw_two_changed, 0x282, PICK(12, 13), PICK(13, 12))
 
-/* No comparison in front of the jump. */
+/* No comparison in front of the jump. The labels of cl have ten characters of the name, so in every pair with a table
+   the first ten differ: with `sw_assume_same` and `sw_assume_changed` two tables had one label. */
 #define SW_ASSUME(name, number, second, third) \
     API int name(int key, int value) { \
         switch (key) { \
@@ -314,8 +315,8 @@ SW_TWO(sw_two_changed, 0x282, PICK(12, 13), PICK(13, 12))
         } \
         return g_state; \
     }
-SW_ASSUME(sw_assume_same, 0x291, 1, 2)
-SW_ASSUME(sw_assume_changed, 0x292, PICK(1, 2), PICK(2, 1))
+SW_ASSUME(sw_known_same, 0x291, 1, 2)
+SW_ASSUME(sw_known_changed, 0x292, PICK(1, 2), PICK(2, 1))
 
 /* The jump stands in a loop, and the cases choose the next number. */
 #define SW_LOOP(name, number, third, fourth) \

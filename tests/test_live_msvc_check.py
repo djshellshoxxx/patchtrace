@@ -57,6 +57,20 @@ def test_the_two_builds_differ_where_the_table_says(source):
     assert marked == changed - {f'{source}_grow_changed'}
 
 
+@pytest.mark.parametrize('source', ('c', 'cpp'))
+def test_no_two_functions_with_a_table_have_one_label(source):
+    """cl cuts the name of the function in a label to ten characters, and the numbers start again in each function. Two
+    functions of one form have the same numbers, so their tables had one name."""
+    names = [function.name for function in msvc_expect.load() if function.source == source and function.table]
+    assert len({name[:10] for name in names}) == len(names) > 1
+
+
+def test_the_forms_that_change_in_a_handler_are_marked():
+    marked = {function.name for function in msvc_expect.load() if function.part}
+    assert marked == {'seh_filter_changed', 'seh_finally_changed', 'seh_abnormal_changed', 'seh_cookie_changed',
+                      'cpp_body_changed'}
+
+
 @pytest.mark.parametrize('change, reason', [
     ({'expect': 'maybe'}, 'expect'), ({'name': 'x y'}, 'name'), ({'words': []}, 'words'), ({'more': 1}, 'more'),
     ({'words': ['colour']}, 'colour'),
@@ -86,13 +100,18 @@ def row(old, new, verdict='unchanged', proof='UNCH-IR/1', classes=(), limits=(),
     ([row(0x1000, 0x1010)], 'proved', ''),
     ([row(0x1000, 0x1010, 'cosmetic', 'COS-IR/1')], 'proved', ''),
     ([row(0x1000, 0x1010, 'unknown', None, ['cfg'], ['switch-not-compared'])], 'open', 'unknown cfg switch-not-compared'),
-    ([row(0x1000, 0x1120)], 'unpaired', ''),
+    # a proof with another function is the worst fault, also when neither of the two changed
+    ([row(0x1000, 0x1120)], 'crossed', '0x1000 -> 0x1120'),
+    ([row(0x1080, 0x1010, 'cosmetic', None)], 'crossed', '0x1080 -> 0x1010'),
+    ([row(0x1000, 0x1010), row(0x1000, 0x1120)], 'crossed', '0x1000 -> 0x1120'),
+    ([row(0x1000, None)], 'crossed', '0x1000 -> none'),
+    ([row(0x1000, 0x1120, 'review', None)], 'unpaired', ''),            # no claim that they are the same
     ([row(0x1000, None, 'review', None), row(None, 0x1010, 'review', None)], 'unpaired', ''),
     ([], 'unpaired', ''),
 ])
 def test_an_unchanged_function(rows, state, reason):
     outcome = msvc_expect.judge(SAME, PLACES, rows)
-    assert outcome.state == state and reason in outcome.text
+    assert outcome.state == state and reason in outcome.text and outcome.wrong == (state == 'crossed')
 
 
 @pytest.mark.parametrize('rows, state', [
@@ -103,14 +122,14 @@ def test_an_unchanged_function(rows, state, reason):
     ([row(0x1100, 0x1120)], 'hidden'),
     ([row(0x1100, 0x1120, 'cosmetic', None)], 'hidden'),
     ([row(0x1100, 0x1120, 'review', 'COS-PSEUDO/1')], 'hidden'),                 # any proof
-    ([row(0x1100, 0x1110)], 'hidden'),                                          # with another function
-    ([row(0x1100, 0x1120, 'material', None, ['eh']), row(0x1080, 0x1120)], 'hidden'),
+    ([row(0x1100, 0x1110)], 'crossed'),                                         # with another function
+    ([row(0x1100, 0x1120, 'material', None, ['eh']), row(0x1080, 0x1120)], 'crossed'),
     ([], 'lost'),                                                               # no row says anything
 ])
 def test_a_changed_function(rows, state):
     outcome = msvc_expect.judge(CHANGED, PLACES, rows)
     assert outcome.state == state
-    assert outcome.wrong == (state in ('hidden', 'lost'))
+    assert outcome.wrong == (state in ('hidden', 'crossed', 'lost'))
 
 
 def test_a_function_that_the_map_does_not_name_is_wrong():
@@ -124,6 +143,49 @@ def test_the_floor_is_a_quarter_of_the_unchanged_functions():
     bare = msvc_expect.judge(SAME, PLACES, [row(0x1000, 0x1010, 'unknown', None)])
     assert msvc_expect.enough([proved, bare, bare, bare]) and not msvc_expect.enough([proved, bare, bare, bare, bare])
     assert not msvc_expect.enough([])
+
+
+OLD = msvc_expect.Code(
+    {'f_changed': 0x1100, 'f_same': 0x1000, 'touch': 0x2000, 'stir': 0x2100, 'f_changed$fin$0': 0x3000,
+     'f_changed$fin$1': 0x3100, 'f_same$fin$0': 0x3200},
+    {'f_changed': ('a',), 'f_same': ('b',), 'touch': ('t',), 'stir': ('s',), 'f_changed$fin$0': ('54',),
+     'f_changed$fin$1': ('x',), 'f_same$fin$0': ('x',)})
+NEW = msvc_expect.Code({name: rva + 0x40 for name, rva in OLD.places.items()} | {'f_changed$filt$0': 0x3440},
+                       {**OLD.texts, 'f_changed$fin$0': ('55',), 'f_changed$filt$0': ('y',)})
+
+
+def test_the_handlers_whose_code_changed():
+    assert msvc_expect.changed_parts(OLD, NEW) == {
+        'f_changed': [('old', 'f_changed$fin$0'), ('new', 'f_changed$fin$0'), ('new', 'f_changed$filt$0')]}
+    # another number says nothing: the two handlers of a block have traded places, and the row pairs them by their code
+    traded = NEW._replace(texts={**OLD.texts, 'f_changed$fin$0': ('x',), 'f_changed$fin$1': ('54',)})
+    assert msvc_expect.changed_parts(OLD, traded) == {}
+
+
+@pytest.mark.parametrize('rows, wrong, words', [
+    ([row(0x2000, 0x2040), row(0x3100, 0x3140), row(0x3200, 0x3240)], [], ''),
+    ([row(0x3000, 0x3040)], [True], 'f_changed$fin$0'),                 # the code of the handler changed
+    ([row(0x3000, 0x3040, 'cosmetic', None)], [True], 'cosmetic'),
+    ([row(0x3000, 0x3040, 'review', 'COS-PSEUDO/1')], [True], 'COS-PSEUDO/1'),
+    ([row(0x3000, 0x3040, 'review', None, ['constant'])], [], ''),
+    ([row(0x3000, None), row(None, 0x3040)], [True, True], 'none'),
+    ([row(None, 0x3440)], [True], 'f_changed$filt$0'),                  # only the new build has it
+    ([row(0x2000, 0x2140)], [True], 'touch'),                           # two helpers with other code
+    ([row(0x2000, 0x9000)], [True], '0x9000'),                          # a function that the listing does not have
+    ([row(0x9000, 0x9040)], [], ''),                                    # none of the sources
+    ([row(0x3100, 0x3240)], [False], 'f_same$fin$0'),                   # the same code, but of another function
+    ([row(0x1100, 0x3040)], [], ''),                                    # `judge` has the functions of the table
+])
+def test_a_proof_of_a_function_that_the_table_does_not_name(rows, wrong, words):
+    found = msvc_expect.joined(('f_same', 'f_changed'), OLD, NEW, rows)
+    assert [each.wrong for each in found] == wrong and all(words in each.text for each in found)
+
+
+def test_a_changed_handler_is_not_the_same_as_that_of_another_function():
+    """The new build has its old code elsewhere. It is not unchanged for that reason."""
+    new = NEW._replace(texts={**NEW.texts, 'f_same$fin$0': ('54',)})
+    [found] = msvc_expect.joined(('f_same', 'f_changed'), OLD, new, [row(0x3000, 0x3240)])
+    assert found.wrong
 
 
 # --- the build --------------------------------------------------------------------------------------------------------

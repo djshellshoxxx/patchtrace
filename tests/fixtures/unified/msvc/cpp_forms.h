@@ -154,7 +154,7 @@ CLEANUP_RANGE(cpp_live_changed, 0x472, PICK(seen = risky(value), (void)0), PICK(
 CATCH_COOKIE(cpp_cookie_same, 0x61, ErrSize)
 CATCH_COOKIE(cpp_cookie_changed, 0x62, PICK(ErrSize, ErrType))
 
-// A jump table and exception tables in one function.
+// A jump table and exception tables in one function. The first ten characters of the names differ (see c_forms.h).
 #define SWITCH_TRY(name, number, second, third) \
     API int name(int key, int value) { \
         try { \
@@ -170,8 +170,8 @@ CATCH_COOKIE(cpp_cookie_changed, 0x62, PICK(ErrSize, ErrType))
         } catch (const ErrSize &error) { return error.code; } \
         return g_state; \
     }
-SWITCH_TRY(cpp_switch_same, 0x481, 1, 2)
-SWITCH_TRY(cpp_switch_changed, 0x482, PICK(1, 2), PICK(2, 1))
+SWITCH_TRY(cpp_sw_same, 0x481, 1, 2)
+SWITCH_TRY(cpp_sw_changed, 0x482, PICK(1, 2), PICK(2, 1))
 
 // Another type is thrown. The tables of `throw` hold the only difference.
 #define THROW_TYPE(name, number, type) \
@@ -199,6 +199,16 @@ RETHROW(cpp_rethrow_changed, 0x4a2, PICK(throw, (void)0))
     }
 NO_THROW(cpp_noexcept_same, 0x4b1, noexcept)
 NO_THROW(cpp_noexcept_changed, 0x4b2, PICK(NOTHING, noexcept))
+
+// A call through a pointer that can throw into the handler: with /guard:cf it goes through the dispatch slot.
+typedef int (*handler_t)(int);
+handler_t volatile g_handler = risky;
+#define POINTER_TRY(name, number, type) \
+    API int name(int value) { \
+        try { return g_handler(value + number) - 1; } catch (const type &) { release(26); return -26; } \
+    }
+POINTER_TRY(cpp_pointer_same, 0x4c1, ErrSize)
+POINTER_TRY(cpp_pointer_changed, 0x4c2, PICK(ErrSize, ErrType))
 
 // Both guards are there in both builds, whoever uses them.
 API int cpp_keep_same(int value) {
